@@ -2,18 +2,18 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/007-architecture.md`（618 行）。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     实现骨架与论文术语对照见 [设计抽象 §7](design-abstract.md#sec-7-prototype)。
 
 ## 007 Architecture
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 007 Architecture
 
     This is the developer guide to the implementation. It maps the concepts in [001 Domain model](proto-001-domain.md) through [006 Deployment](proto-006-deployment.md) to classes, interfaces and files. Start with the runtime and Engine, then use the module and test tables as a code index.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     # 007 架构
 
@@ -21,7 +21,7 @@
 
 ## Core classes and glue
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Core classes and glue
 
@@ -47,7 +47,7 @@
 
     `Runtime` (`src/app/runtime.ts`) constructs the application, supplies dependencies, and owns startup and shutdown. `Engine` constructs its own internal parts. The Executor and Assessor call back into the Engine, so Runtime gives them getters rather than requiring construction in a circular order.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 核心类与胶水
 
@@ -75,7 +75,7 @@
 
 ### Runtime
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Runtime
 
@@ -92,7 +92,7 @@
     | Outbox | `src/app/outbox.ts` | The Engine's `Outbox` port, and the only writer of the receipts: `send` keeps a message's receipt and queues its `reply` effect in one transaction, and the effect's handler sends it through `SourceRegistry.send`; a message waits while its Source is off, and is dropped when the conversation is gone or not listened to |
     | Notices | `src/app/notices.ts` | Converts domain events and worker activity into main-Session messages. `eventNotice` handles domain notices; `reportRelay` forwards questions immediately, keeps ordinary progress on its Ticket, and relays other reports; `followupRelay` names the Tickets that own a human follow-up. Relays arriving during a turn are delivered together at its next step through the DeepSeek Harness inbox |
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Runtime
 
@@ -111,7 +111,7 @@
 
 ### Engine
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Engine
 
@@ -180,7 +180,7 @@
 
     Runtime turns `ticket.ended`, `trigger.requeued` and `thread.unsubscribed` into notices. A human `trigger.received` delivered to Tickets becomes a follow-up relay. `pullEndNotices` sends one chat notice, using a stable id, when a Ticket ends merged or closed. Other events currently have no consumer.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Engine
 
@@ -251,7 +251,7 @@
 
 ### Model
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Model
 
@@ -278,7 +278,7 @@
 
     Trigger and Thread `meta` belong to the Source. The core does not interpret them.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Model
 
@@ -307,7 +307,7 @@
 
 ### Policy
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Policy
 
@@ -322,7 +322,7 @@
 
     `policyEffects(tickets, old, now, scope)` identifies which open Tickets a change affects and how. `Engine.policyChanged` notifies only those Tickets. `policyVersion` hashes rules, accept mode and the Sources' Policy parts, including bot lists.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Policy
 
@@ -339,7 +339,7 @@
 
 ### Store
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Store
 
@@ -356,7 +356,7 @@
 
     `afterCommit` runs an action only after the transaction commits, never after rollback. Runtime reads records in their stored shape; the schema 11 migration converts older supported records at startup.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Store
 
@@ -375,7 +375,7 @@
 
 ### Effects
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Effects
 
@@ -396,7 +396,7 @@
 
     Each kind has a health entry under its name. It reports an error once one of its effects failed three times in a row, except `delivery`, whose failures show on their Ticket instead. Relays keep their order, and so do notices; a failed one holds back the later ones of its kind.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Effects
 
@@ -419,7 +419,7 @@
 
 ### Sources
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Sources
 
@@ -435,7 +435,7 @@
 
     That context supplies deployment and commands, setup readiness (`ready`, `configured`, `problem`), configuration, `receive`, `atomic`, and typed `state`. It also exposes Thread reads and metadata writes, Ticket reads and binding/closure commands, Trigger reads, `notify` through Outbox, and `report` for declared health entries.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Sources
 
@@ -453,7 +453,7 @@
 
 ### DshExecutor
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### DshExecutor
 
@@ -467,7 +467,7 @@
 
     `install` subscribes to Session events; `dispose` unsubscribes. A turn end normally reports waiting, except after readiness or while human action is required. Errors report failed. At startup, `resume` reports interrupted Assignments through `assignmentInterrupted` and requeues pending launches that do not wait for a person, oldest Ticket first.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### DshExecutor
 
@@ -483,7 +483,7 @@
 
 ### MasterAssessor
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### MasterAssessor
 
@@ -493,7 +493,7 @@
 
     `assessmentOutcome` converts the model's answer for `Engine.decide`. Evals checks inferred acceptance against the current Policy again.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### MasterAssessor
 
@@ -505,7 +505,7 @@
 
 ### Settings
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Settings
 
@@ -515,7 +515,7 @@
 
     A Policy-version change calculates `policyEffects`, records which Tickets were notified, and calls `Engine.policyChanged`. `syncable` and `sync(id)` refresh a Source's Policy part. `refreshLabels(id)` refreshes display names.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Settings
 
@@ -527,7 +527,7 @@
 
 ### Prompts
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Prompts
 
@@ -537,7 +537,7 @@
 
     Validation inherits an omitted base from the saved override, drops removed parts already present in saved data, and rejects blank text or other unknown keys. This allows the save tool to round-trip a configuration it read. `environmentSection` and `policySection` substitute template values once, using own keys only. Configurations without overrides use defaults.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Prompts
 
@@ -549,7 +549,7 @@
 
 ### Sessions
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Sessions
 
@@ -561,7 +561,7 @@
 
     `status` and `promptVersion` serve prompt pages. Saves go through `Prompts.save` and notify the main Session. `modelRetry` exposes model-budget retry state.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Sessions
 
@@ -575,7 +575,7 @@
 
 ### Glue
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Glue
 
@@ -589,7 +589,7 @@
     | `src/sources/github*.ts`, `src/sources/feishu*.ts`, `src/sources/poll.ts` | GitHub and Feishu payloads into Triggers and Thread facts, and messages into CLI calls |
     | `src/deployment.ts`, `src/setup.ts`, `src/infra/` | Setup probes and problems, CLI transport, the agent's process environment |
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### Glue
 
@@ -605,7 +605,7 @@
 
 ## Dependency rules
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Dependency rules
 
@@ -641,7 +641,7 @@
     - Sessions and Prompts register built-in skills only for GitHub and Feishu. Migration converts their schema-10 records.
     - Setup probes only GitHub and Feishu account fields (`SETUP_FIELDS`). Only those Sources receive account setup problems through `SourceContext.problem`.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 依赖规则
 
@@ -679,7 +679,7 @@
 
 ## Modules
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Modules
 
@@ -794,7 +794,7 @@
 
     `src/sources/github.ts` and `src/sources/feishu.ts` are also the entries of the two Source plugins, built by `tsdown.config.ts` and exported in `package.json` as `./github-watch` and `./feishu-watch`. The bundle's `cordis.patch.yml` inserts the three plugins, with Feishu disabled.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 模块
 
@@ -912,7 +912,7 @@
 
 ## Tests
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Tests
 
@@ -962,7 +962,7 @@
 
     `tests/fixtures/` holds what several tests share: `host.ts`, a simulated DeepSeek Harness host; `panel-server.ts` and `panel.tsx`, the fake management API and the panel around a page; `deployment.ts`, a resolved deployment; `git.ts`, the environment of every git the tests start, which names no repository; and `async.ts`.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 测试
 
@@ -1014,7 +1014,7 @@
 
 ## Persistence
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Persistence
 
@@ -1054,7 +1054,7 @@
 
     `SCHEMA_VERSION` only increases. A database of a newer version refuses to start; `src/app/migration.ts` upgrades a database of the pre-release schema 10 once, at start, and refuses an older one.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 持久化
 
@@ -1096,7 +1096,7 @@
 
 ## Model-facing interfaces
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Model-facing interfaces
 
@@ -1214,7 +1214,7 @@
 
     `tests/model-surface.spec.ts` checks these surfaces for drift. [004 Prompts](proto-004-prompts.md) explains the team's editable parts.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 面向模型的接口
 
@@ -1334,7 +1334,7 @@
 
 ## Configuration reload
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Configuration reload
 
@@ -1342,7 +1342,7 @@
 
     A settings save that changes a Source field setup reads, such as an account's CLI, and any save while setup waits, restarts dsh-superagent. DeepSeek Harness's settings service does not serve the entry during that restart, so after its own restart dsh-superagent asks it to read the entry again, and an open form becomes editable again.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 配置热读
 
@@ -1352,13 +1352,13 @@
 
 ## Reviewing a change against real data
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Reviewing a change against real data
 
     Point `DSH_HOME` at a temporary directory and create a new profile there. Copy the database from a backup, disable every Source, pause processing and remove the main Session id. Give the GitHub and Feishu CLIs read-only stand-ins.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 用真实数据审查变更
 
@@ -1366,14 +1366,14 @@
 
 ## Open questions
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Open questions
 
     - Trust: which Trigger fields are trusted, such as the Source's actor and Thread membership, and which are not, such as the body and quotes.
     - Deployment isolation: the agent's profile on its own pinned DeepSeek Harness installation, so upgrading DeepSeek Harness elsewhere does not break it.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 开放问题
 

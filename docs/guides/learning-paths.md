@@ -19,7 +19,7 @@
 | 浏览器 / wire 集成 | [07 §7.5](../chapters/07-web-transport.md#sec-7-5)、[wire-tour.md](wire-tour.md)、[interface-wire.md](../interface-wire.md) | T3、T4 | `--profile web` + 仓库根 `webui/README.md` |
 | 工具 / 策略插件 | 02 → 03 → 06 | `tests/test_seams.py` | pre-execute waterfall 练习（章 02） |
 | loader / preset / 组合 | 05 → 08 | report 04 议题 1 | `--dump-config` |
-| 上游对照 | report 01～03 + 对应章「回到 dsh」 | 上游 `deepseek-harness/packages/` | 可选：官方 Python SDK（report 06） |
+| 上游对照 | report 01～03 + 对应章“回到 dsh” | 上游 `deepseek-harness/packages/` | 可选：官方 Python SDK（report 06） |
 | Cordis / scope / 配置引擎 | 02 → 13 → 14 → 15 | architecture §2 | 各章单测 |
 
 ## 主线顺序（实现内核）

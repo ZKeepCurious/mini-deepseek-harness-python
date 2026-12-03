@@ -8,7 +8,7 @@
 
 `dsh-web-app` bundle（`packages/bundle/web-app/README.md`）在 `dsh-base` 之上叠了 Web Host 层：webserver、API 网关、workspace、投影缓存、存储，以及浏览器插件名录。它自带的 `web-startup` 提供方解析 `--host` / `--port` / `--trusted-host` 和应用自己的 `--help`，**参数解析完成前不会绑定任何端口**——所以 `dsh --profile web --help` 只是打印帮助。
 
-web 与 headless 是同一 base 的"同级表面"（README 原文 sibling surface）：内核、工具、会话全部共享，只有 Host 层不同。web 与 headless 的差别只在组合层，第 5 章的 boot/patch 就是干这个的。
+web 与 headless 是同一 base 的“同级表面”（README 原文 sibling surface）：内核、工具、会话全部共享，只有 Host 层不同。web 与 headless 的差别只在组合层，第 5 章的 boot/patch 就是干这个的。
 
 web 的宿主侧分两半，mini 对应如下：
 

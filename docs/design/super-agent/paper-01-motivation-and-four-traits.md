@@ -2,12 +2,12 @@
 
 <p class="lead">对应《Exploring Super-agent Design》第 1 节。与 A 线无关：此处不承诺 mini 实现 Super-agent 产品形态。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     系统解读、流程与架构图见 [设计抽象](design-abstract.md) [§1](design-abstract.md#sec-1-motivation)–[§2](design-abstract.md#sec-2-modules)。本节保留英文原文与中文译文，供逐句核对；候选原则见 [principles.md](principles.md)。
 
 ## 1. Super-agent
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     Over the past year, single-task agents, particularly coding agents, have demonstrated that models can use tools to solve complex problems with less and less continuous human supervision and step-by-step intervention. At the same time, models are becoming better at coordinating multiple agents, making organization and scheduling across sessions feasible. As human involvement in low-level execution decreases, people's role is gradually moving toward higher-level decisions and acceptance of results.
 
@@ -23,7 +23,7 @@
 
     Specifically, we believe a Super-agent has four fundamental characteristics:
 
-    - Continuity: Users can interact with it directly in familiar work interfaces such as IM chats and GitHub comments. It feels as though there is always just one agent, without users having to ask, "Does the context of Session X contain information Y?" For example, if a user first proposes approach A in IM and later switches to approach B in a GitHub Pull Request comment, the agent can understand the change and adjust its work accordingly.
+    - Continuity: Users can interact with it directly in familiar work interfaces such as IM chats and GitHub comments. It feels as though there is always just one agent, without users having to ask, “Does the context of Session X contain information Y?” For example, if a user first proposes approach A in IM and later switches to approach B in a GitHub Pull Request comment, the agent can understand the change and adjust its work accordingly.
     - Efficiency: It responds quickly while completing multiple complex tasks in parallel and to a high standard. It can accept the next instruction without waiting for the previous command or task to finish.
     - Proactivity: It continuously observes events in its environment and takes action on matters worth addressing, without waiting for users to issue every instruction. When no intervention is needed, it stays quiet.
     - Persistence: It is always online, connects directly to users' real working environments, and automatically recovers from exceptions encountered during long-running operation.
@@ -32,7 +32,7 @@
 
     Implementations of this architecture will vary. Nevertheless, we believe the following five modules form the basic framework supporting these four characteristics: a two-layer architecture balances continuous interaction with efficient concurrency (Section 2); event-driven operation enables proactive responses (Section 3); human-centered interaction provides both continuity and efficiency in communication (Section 4); and separation of compute, state, and environments (Section 5), together with a Watchdog (Section 6), enables persistent operation across devices and automatic recovery from exceptions.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     过去一年里，单任务智能体——尤其是编码智能体——已经表明：模型可以借助工具解决复杂问题，且越来越少需要人类持续监督与逐步干预。与此同时，模型在多智能体协调方面也在进步，跨 Session 的组织与调度变得可行。随着人类从低层执行中抽身，人的角色逐渐转向更高层的决策与结果验收。
 
@@ -42,13 +42,13 @@
 
     仅通过 CLI、MCP 或外部连接器扩展现有的本地单 Session agent，或许能接收外部消息，但仍受限于单 Session 内的同步阻塞、多任务上下文纠缠，以及本地设备离线即停止执行，仍需大量人工维护。
 
-    要突破这些限制，需要打破 agent 与「由人手动发起的单个 Session」之间的绑定。Agent 应成为能在 Session 之间保持上下文、并并行推进多项复杂任务且互不干扰的**连续体**。我们把这种 agent 形态及其系统架构称为 Super-agent（超级智能体）。
+    要突破这些限制，需要打破 agent 与“由人手动发起的单个 Session”之间的绑定。Agent 应成为能在 Session 之间保持上下文、并并行推进多项复杂任务且互不干扰的**连续体**。我们把这种 agent 形态及其系统架构称为 Super-agent（超级智能体）。
 
     例如，我们在 DeepSeek Harness 上运行的内部 Super-agent 实例中，同一开发任务可以跨越即时通讯与 GitHub 延续；实例还会持续监控公开群聊中的反馈，主动定位根因并提交修复 Pull Request，即使没有人 @ 它。
 
     具体而言，我们认为 Super-agent 具备四项基本特征：
 
-    - **连续（Continuity）**：用户可在熟悉的界面（如 IM、GitHub 评论）直接与 agent 交互，感觉始终面对**同一个** agent，而不必追问「Session X 的上下文里有没有信息 Y？」。例如用户在 IM 中先提出方案 A，随后在 GitHub PR 评论中改为方案 B，agent 应能理解变化并调整工作。
+    - **连续（Continuity）**：用户可在熟悉的界面（如 IM、GitHub 评论）直接与 agent 交互，感觉始终面对**同一个** agent，而不必追问“Session X 的上下文里有没有信息 Y？”。例如用户在 IM 中先提出方案 A，随后在 GitHub PR 评论中改为方案 B，agent 应能理解变化并调整工作。
     - **高效（Efficiency）**：在快速响应的同时，以较高标准**并行**完成多项复杂任务；不必等上一条指令或上一个任务结束才能接受下一条指令。
     - **主动（Proactivity）**：持续观察环境中的事件，对值得处理的事项采取行动，而不必等待用户逐条下达指令；不需要干预时保持安静。
     - **持久（Persistence）**：常在线，直接连接用户真实工作环境，并在长期运行中能从异常中自动恢复。

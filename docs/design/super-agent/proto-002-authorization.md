@@ -2,10 +2,10 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/002-authorization.md`。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     Fast/Slow 与准入表见 [设计抽象 §4](design-abstract.md#sec-4-events)。本节保留全文原文与译文。
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 002 Authorization
 
@@ -104,7 +104,7 @@
     | Mode | Effect |
     | --- | --- |
     | `off` | Nothing inferred becomes a candidate, such as an unaddressed message, a bot's message or the follow-up of a person not on the list |
-    | `observe` (default) | Inferred candidates are assessed; a positive assessment is recorded as ignore marked "would accept", and nothing is accepted |
+    | `observe` (default) | Inferred candidates are assessed; a positive assessment is recorded as ignore marked “would accept”, and nothing is accepted |
     | `auto` | A positive assessment of an inferred candidate accepts it |
 
     Explicit requests work in every mode. Start in `observe` and switch to `auto` after reviewing the recorded Decisions. Each assessment judges every enabled rule exactly once, whether it matches or not. A proactive accept requires at least one matching rule.
@@ -149,9 +149,9 @@
 
     If revalidation fails, the Ticket stays ended and takes none of its waiting messages. Each message is treated as having reached no Ticket; if no other Ticket owns it, it goes to Eval. The main Session is not told it reached a worker. This also applies after a processing pause. Attaching to the Ticket is refused, and further work requires a new accept.
 
-    - **A person saying "stop" in a Thread is an ordinary Trigger,** and Eval decides stop. An Executor cannot declare that a person asked it to stop.
+    - **A person saying “stop” in a Thread is an ordinary Trigger,** and Eval decides stop. An Executor cannot declare that a person asked it to stop.
     - **Stop in the panel is a command.** It acts on the Ticket directly and is recorded as a manual stop.
-    - **Waiting conditions belong to Sources.** A condition such as "no assignee for N hours" would be a Source that waits and checks again itself; Eval never waits.
+    - **Waiting conditions belong to Sources.** A condition such as “no assignee for N hours” would be a Source that waits and checks again itself; Eval never waits.
 
     ## When Eval does not finish
 
@@ -163,7 +163,7 @@
 
     The panel asks for human attention only when the unavailable Decision is less than 24 hours old, is still the latest Decision on its Thread, has not been dismissed, and the Thread is neither queued nor evaluating. A person can evaluate the Trigger again or dismiss the problem.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     # 002 授权
 
@@ -237,7 +237,7 @@
 
     未指向 agent 的消息的单元格，仅在 Source 接收全部消息处可用，例如飞书群设为 **全部消息**，或 GitHub 范围开启 receive-all。CI 结果无发送者，其行仅提供最后一个单元格。bot 消息使用 bot 列表，而非这些单元格。
 
-    将「非列表且 @ agent」单元格设为 explicit，则该范围内任何人 @ agent 即可请求工作；专用支持群可能有用。inferred 候选仍取决于 accept 模式。跟帖通常绕过此表，但 explicit 单元格仍授予 explicit 强度。
+    将“非列表且 @ agent”单元格设为 explicit，则该范围内任何人 @ agent 即可请求工作；专用支持群可能有用。inferred 候选仍取决于 accept 模式。跟帖通常绕过此表，但 explicit 单元格仍授予 explicit 强度。
 
     准入表属于 Policy 版本。削弱某单元格不会立即停止在其下 accept 的开放 Ticket；但在 resume 前 revalidation 时可撤销其 Mandate。
 
@@ -262,7 +262,7 @@
     | 模式 | 效果 |
     | --- | --- |
     | `off` | 任何 inferred 都不会成为候选，例如未 @ 的消息、bot 消息、或非列表者的跟帖 |
-    | `observe`（默认） | 对 inferred 候选做 assessment；正面 assessment 记为带「would accept」标记的 ignore，且不 accept |
+    | `observe`（默认） | 对 inferred 候选做 assessment；正面 assessment 记为带“would accept”标记的 ignore，且不 accept |
     | `auto` | inferred 候选的正面 assessment 会 accept |
 
     explicit 请求在任意模式下有效。从 `observe` 开始，审阅记录的 Decision 后再切到 `auto`。每次 assessment 对每个已启用规则恰好评判一次，无论是否匹配。主动 accept 至少需要一条匹配规则。
@@ -301,15 +301,15 @@
 
     - explicit follow-up 的 Mandate 通过。
     - inferred Mandate 需要 `auto` 模式且匹配规则仍启用。
-    - 经准入表单元格准入的 Mandate 须在当前表与发送者成员关系下仍至少获得原强度。从列表移除发送者因此可撤销经「列表内发送者」单元格 accept 的 Mandate。
+    - 经准入表单元格准入的 Mandate 须在当前表与发送者成员关系下仍至少获得原强度。从列表移除发送者因此可撤销经“列表内发送者”单元格 accept 的 Mandate。
     - bot 的 Mandate 要求该 bot 仍在 Source 的 bot 列表上。inferred 表与 bot Mandate 还需要 `auto` 模式与已启用的匹配规则。
     - 其他 Mandate 要求发送者仍在 Source 的允许列表上。
 
     若 revalidation 失败，Ticket 保持 ended 且不接收任何等待消息。每条消息视为未到达任何 Ticket；若无其他 Ticket 拥有，则进入 Eval。主 Session 不会被告知消息到达了 worker。processing pause 之后同样适用。attach 到该 Ticket 被拒绝，进一步工作需要新 accept。
 
-    - **某人在 Thread 中说「stop」是普通 Trigger，** 由 Eval 决定 stop。Executor 不能宣称某人要求它 stop。
+    - **某人在 Thread 中说“stop”是普通 Trigger，** 由 Eval 决定 stop。Executor 不能宣称某人要求它 stop。
     - **面板中的 stop 是指令。** 直接作用于 Ticket，记为 manual stop。
-    - **等待条件属于 Source。** 如「N 小时无 assignee」之类的条件应是 Source 自行等待并再次检查；Eval 从不等待。
+    - **等待条件属于 Source。** 如“N 小时无 assignee”之类的条件应是 Source 自行等待并再次检查；Eval 从不等待。
 
     ## Eval 未完成时
 

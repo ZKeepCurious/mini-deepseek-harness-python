@@ -9,7 +9,7 @@
 
 ## 7.0 导读
 
-- **读法**：上游「入口 = 组合树差异」→ mini `cli/main.py` + `boot/` + `web/` 映射 → 用 web 测试与 trace 验证。
+- **读法**：上游“入口 = 组合树差异”→ mini `cli/main.py` + `boot/` + `web/` 映射 → 用 web 测试与 trace 验证。
 - **篇幅**：§7.5 wire 细节以 [interface-wire.md](../interface-wire.md) 为字段单源；本章拆为多文件，下表跳转各节。
 
 | 节 | 主题 | mini 主路径 |
@@ -24,9 +24,9 @@
 
 ## 7.1 这一章要做什么：一切入口都是 profile
 
-前六章讲内核：会话、总线、工具、loop、持久化、扩展口。这一章讲外壳——所有能"启动一个 dsh 进程"的路径，以及它们各自把什么约定暴露给外部。
+前六章讲内核：会话、总线、工具、loop、持久化、扩展口。这一章讲外壳——所有能“启动一个 dsh 进程”的路径，以及它们各自把什么约定暴露给外部。
 
-dsh 没有"web 模式"和"headless 模式"两个程序。它只有一个启动器 `dsh`（`apps/cli/src/args.ts`），启动器只解析自己的标志，然后把剩余参数原样交给"被启动的 profile"。profile 是 `$DSH_HOME/profiles/<name>` 下的一个目录，里面有一个 `package.json`（声明有序的 bundle 层列表）和一个用户自己的 `cordis.patch.yml`。**每种入口 = 一份不同的插件组合树**，入口之间的差异全在组合层，内核一行不改。
+dsh 没有“web 模式”和“headless 模式”两个程序。它只有一个启动器 `dsh`（`apps/cli/src/args.ts`），启动器只解析自己的标志，然后把剩余参数原样交给“被启动的 profile”。profile 是 `$DSH_HOME/profiles/<name>` 下的一个目录，里面有一个 `package.json`（声明有序的 bundle 层列表）和一个用户自己的 `cordis.patch.yml`。**每种入口 = 一份不同的插件组合树**，入口之间的差异全在组合层，内核一行不改。
 
 启动器自己拥有的东西只有四类（`apps/cli/src/args.ts`）：
 
@@ -35,7 +35,7 @@ dsh 没有"web 模式"和"headless 模式"两个程序。它只有一个启动�
 3. `plugin --profile <name> <pnpm args>`：把 pnpm 转发进 profile 目录装插件。
 4. `--dump-config` / `--dump-default-config`：打印组合树并退出，不启动。
 
-被启动的应用自己解析自己的标志（`--host`、`--port`、任务文本、`--help`），所以 `dsh --profile web --help` 打印的是 web 应用的帮助，不是启动器的。这个"启动器只做薄壳"的分层是理解一切入口的前提。
+被启动的应用自己解析自己的标志（`--host`、`--port`、任务文本、`--help`），所以 `dsh --profile web --help` 打印的是 web 应用的帮助，不是启动器的。这个“启动器只做薄壳”的分层是理解一切入口的前提。
 
 出厂自带的 profile 模板有五个（`packages/boot/app-boot/src/profile.ts`）：
 

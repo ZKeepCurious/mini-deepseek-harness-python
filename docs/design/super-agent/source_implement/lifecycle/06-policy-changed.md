@@ -1,6 +1,6 @@
 # 6. Policy 变更
 
-<p class="lead">Settings 保存新 Policy 版本后，Engine 收到 `policyChanged(from, to, effects)`：通知 open Ticket、对进行中的 Eval reassess，并可能改变 wake/revalidate 行为。这是「运行时改规则」与「已冻结 Mandate」之间的接缝。</p>
+<p class="lead">Settings 保存新 Policy 版本后，Engine 收到 `policyChanged(from, to, effects)`：通知 open Ticket、对进行中的 Eval reassess，并可能改变 wake/revalidate 行为。这是“运行时改规则”与“已冻结 Mandate”之间的接缝。</p>
 
 ## 在主线中的位置
 

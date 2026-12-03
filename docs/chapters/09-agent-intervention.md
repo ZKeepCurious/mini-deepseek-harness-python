@@ -9,11 +9,11 @@
 
 ## 9.1 这一章要做什么
 
-第 4 章只实现了"喂一条消息"（followup）。宿主（web UI、hooks 桥、ACP 客户端、编排程序）还需要在一个 run 进行中干预它：唤醒、转向、注入背景、取消、等待静默。上游把这组操作做成了七个方法的 `Agent` 接口，本章讲 mini 的 `AgentLoop` 如何实现这些语义。
+第 4 章只实现了“喂一条消息”（followup）。宿主（web UI、hooks 桥、ACP 客户端、编排程序）还需要在一个 run 进行中干预它：唤醒、转向、注入背景、取消、等待静默。上游把这组操作做成了七个方法的 `Agent` 接口，本章讲 mini 的 `AgentLoop` 如何实现这些语义。
 
 ### 上游接口全景
 
-`Agent` 接口（`runtime-types.ts`）是宿主侧唯一把手。七个方法按"唤醒 vs 不唤醒"分组：
+`Agent` 接口（`runtime-types.ts`）是宿主侧唯一把手。七个方法按“唤醒 vs 不唤醒”分组：
 
 | 方法 | 唤醒？ | 语义 | 日志体现 |
 |---|---|---|---|
@@ -25,14 +25,14 @@
 | `whenIdle` | — | 整机 quiescence：无活跃 driver 且无 maintenance 才 resolve | — |
 | `runMaintenance(task)` | — | true idle 下执行非回合维护（如 compactNow） | 无会话事件 |
 
-> 防混淆：这里有两套「唤醒」词汇。`Agent.send(…, wakeup)` 的 wakeup 是**通用投递布尔**（上游至今如此）；子代理 report 的投递词汇才是从 `'wakeup'` 改名而来的 `'quiet' | 'next-step'`（`reportDelivery`，见第 04 章 subagent 一节）；后者不再使用 `'wakeup'` 值，前者没有。
+> 防混淆：这里有两套“唤醒”词汇。`Agent.send(…, wakeup)` 的 wakeup 是**通用投递布尔**（上游至今如此）；子代理 report 的投递词汇才是从 `'wakeup'` 改名而来的 `'quiet' | 'next-step'`（`reportDelivery`，见第 04 章 subagent 一节）；后者不再使用 `'wakeup'` 值，前者没有。
 
 关键语义细节：
 
-1. **所有输入统一进一个 inbox，inbox 内部分两列**：`followup` 进 `next-turn`，`steer`/`inject` 进 `next-step`。这就是为什么 `inject` 的"背景信息"会在下个 step 边界被一并消费，而不是等下一次 `followup`。（`core/agent_loop/inbox.py`，每次增删都落 `agent/inbox/spliced`。）
+1. **所有输入统一进一个 inbox，inbox 内部分两列**：`followup` 进 `next-turn`，`steer`/`inject` 进 `next-step`。这就是为什么 `inject` 的“背景信息”会在下个 step 边界被一并消费，而不是等下一次 `followup`。（`core/agent_loop/inbox.py`，每次增删都落 `agent/inbox/spliced`。）
 2. **取消是边界生效的**：`cancel` 清空排队 + 置协作式取消标记，活跃活动在各自的执行点退出；未派发的 tool call 补 `TOOL_ABORTED_BEFORE_DISPATCH`（错误码 `ABORTED_BEFORE_DISPATCH`）错误结果对，turn 以 `{kind:'aborted'}` 闭合。
-3. **被拒绝的 claimed 消息"既不丢弃也不重发"**（pre-step reject 的语义，见第 04 章）。
-4. **生命周期三态**：对外只暴露 `idle | running`（内部另有 maintenance）；`running` 是"驱动级排干区间"而非 turn 是否开着；quiescence = 无活跃 driver 且无 maintenance。
+3. **被拒绝的 claimed 消息“既不丢弃也不重发”**（pre-step reject 的语义，见第 04 章）。
+4. **生命周期三态**：对外只暴露 `idle | running`（内部另有 maintenance）；`running` 是“驱动级排干区间”而非 turn 是否开着；quiescence = 无活跃 driver 且无 maintenance。
 5. **干预通道不止七个方法**：`agent/pre-step` 瀑布（决策 `{kind:'reject'}|{kind:'enter',messages}`，`agent.ts`，reject → `turn/end {kind:'blocked'}`）、`agent/request` 瀑布（请求派生前改配置）、`tools/pre-execute` 瀑布（审批，见报告 04 页议题 5）。
 
 <p class="fig-cap">图 9-1：干预输入 → 双列 inbox → driver（与报告 04 议题 4 同构）</p>
@@ -52,7 +52,7 @@ flowchart TD
 
 ## 9.2 mini 复现：干预面实现
 
-mini 的 loop 是"单一 async 驱动 + 同步门面"：`_pump_async` 是唯一主循环，`followup`/`steer` 在 driver 已起时只入队并线程安全唤醒，没有 driver 时经同步门面直接驱动一轮。干预语义落在三处：双列 inbox、协作式取消标记、驻留标记。
+mini 的 loop 是“单一 async 驱动 + 同步门面”：`_pump_async` 是唯一主循环，`followup`/`steer` 在 driver 已起时只入队并线程安全唤醒，没有 driver 时经同步门面直接驱动一轮。干预语义落在三处：双列 inbox、协作式取消标记、驻留标记。
 
 ```python
 def steer(self, content, source="user"):
@@ -122,7 +122,7 @@ def run_maintenance(self, task):
 
 ## 9.3 边界生效的验证方式
 
-最直接的测试是在工具回调里调用 `cancel`，模拟"宿主在 step 执行中途叫停"：
+最直接的测试是在工具回调里调用 `cancel`，模拟“宿主在 step 执行中途叫停”：
 
 ```python
 def bash_exec(args, exec_ctx):
@@ -134,7 +134,7 @@ loop.run("跑命令")
 # 断言：turn/end reason == {kind:'aborted', reason:{kind:'user'}}，且只有一个 step/start
 ```
 
-取消在边界生效：工具跑完回到循环条件，`_cancelled` 为真 → 不再开下一个 step → `finally` 落 `turn/end`。这正是上游"活跃活动 abort + 回合以 aborted 闭合"的协作式对应物：不杀驱动任务，由执行点自己退出。
+取消在边界生效：工具跑完回到循环条件，`_cancelled` 为真 → 不再开下一个 step → `finally` 落 `turn/end`。这正是上游“活跃活动 abort + 回合以 aborted 闭合”的协作式对应物：不杀驱动任务，由执行点自己退出。
 
 ## 9.4 硬性规定
 
@@ -150,7 +150,7 @@ loop.run("跑命令")
 
 > 对应 dsh 真实源码：`packages/interaction/user-approval`。报告 04 页议题 5 有完整解读；这里给出最小可运行版。
 
-上游把审批做成了独立的能力 seam（`ApprovalService`），不是塞进 loop 的 if——这保持了"插件，不是 loop 改动"的约束。三个关键点：
+上游把审批做成了独立的能力 seam（`ApprovalService`），不是塞进 loop 的 if——这保持了“插件，不是 loop 改动”的约束。三个关键点：
 
 1. **两档策略**：`ApprovalPolicy = 'ask' | 'never'`。`'ask'`（默认）委托给组合的 answerers，没有 answerer 就 **fail-closed 为 `'unavailable'`**（审批不能默认放行）；`'never'` 在派发**之前**确定性拒绝（`'rejected'`，不提示任何人）——CI / 无人值守的严格立场。策略是 durable 会话状态：`approval/policy` 事件可重放，**最后一条胜出**（纯 fold，resume 无需追赶逻辑）。
 2. **审计对**：每次 ask 追加 `approval/asked`（id, toolName, callId?, reason?）+ `approval/decided`（id, outcome）一对，**log-only 非 surface**（模型看不到审计本身，只看到工具结果）。`'allowed-once'` 是唯一授权，且只作用于被请求的那一次动作（无跨调用豁免）。
@@ -186,8 +186,8 @@ decide 顺序与上游一致（`src/index.ts`）：
 ## 9.7 检查点
 
 1. 说出七个干预方法的唤醒分组，并解释双列 inbox（`next-turn` / `next-step`）为什么让 `followup` 与 `inject` 落在不同的消费边界。
-2. 解释"取消是边界生效的"在协作式取消里如何成立（`_cancelled` + 主循环条件 + `finally` 落 `turn/end`）。
-3. 手动写一个"工具回调里 cancel"的用例，观察 `turn/end` 的 reason。
+2. 解释“取消是边界生效的”在协作式取消里如何成立（`_cancelled` + 主循环条件 + `finally` 落 `turn/end`）。
+3. 手动写一个“工具回调里 cancel”的用例，观察 `turn/end` 的 reason。
 4. 说出 `'never'` 为什么必须由服务自身在派发前决定（而不是监听器形状的拦截器）。
 5. 解释审计对为什么必须 turn-enclosed（崩溃尾部语义）。
 6. 说出 mini 的实现范围：双队列 inbox、`_parked` 驻留、未派发 tool call 的 `TOOL_ABORTED_BEFORE_DISPATCH` 合成错误、`scope_target` 按 agent 过滤派发、agent 实例注册表（`core/agents.py` + `AgentLoop.publish`）；与上游的差别在载体（调度器实现、无 reserved attempt），语义一致（aborted 闭合、边界生效、fail-closed 审批）。

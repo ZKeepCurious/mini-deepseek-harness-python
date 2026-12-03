@@ -6,7 +6,7 @@
 
 ## 7.2 headless：任务文本即命令行 {#sec-7-2}
 
-headless 是最容易理解的一个入口，它把"跑一个 agent 回合"压缩成一条 shell 命令：
+headless 是最容易理解的一个入口，它把“跑一个 agent 回合”压缩成一条 shell 命令：
 
 ```sh
 dsh --profile headless "run the tests"
@@ -21,7 +21,7 @@ dsh --profile headless "run the tests"
 5. 按最终 `turn/end` 的 reason 决定退出码：`completed` → 0，其它（`error`、`blocked`、`max-tokens`……）→ 1；`error` 时 stderr 再写一行 `dsh: <code>: <message>`。
 6. 进程不开任何监听端口。
 
-这个入口把前四章的所有约定变成了可观测的进程级约定：你能在 stdout 上直接检验"模型说了什么"，用退出码检验"回合是否正常结束"。`headless` 的"h"是"没有交互、跑完即退"，不是 headless browser。
+这个入口把前四章的所有约定变成了可观测的进程级约定：你能在 stdout 上直接检验“模型说了什么”，用退出码检验“回合是否正常结束”。`headless` 的“h”是“没有交互、跑完即退”，不是 headless browser。
 
 ### 源码解剖：runner 与 startup
 
@@ -58,7 +58,7 @@ io.exit(outcome.reason?.kind === 'completed' ? 0 : 1)
 几个实现细节：
 
 - **`firstSeq` 之后才算数**：summarize 只汇总本次运行产生的事件，会话打开前的历史（恢复场景）不影响输出。这对应第 5 章的恢复语义。
-- **summarize 只拼 text 块**（`src/index.ts`）：reasoning 块、tool-call 块都被过滤，空文本不覆盖已有结果，所以"最后一条非空 assistant 文本"是精确语义。
+- **summarize 只拼 text 块**（`src/index.ts`）：reasoning 块、tool-call 块都被过滤，空文本不覆盖已有结果，所以“最后一条非空 assistant 文本”是精确语义。
 - **错误有两条不同的 stderr 路径**：回合正常结束但 reason 是 error（如模型层带内失败）→ `dsh: code: message`；runner 自身抛异常 → `run.catch(fail)` 只写 `dsh: <message>`（不写 code）。两条都退出 1。
 - **`ctx.appExit` 由启动器持有**（`src/index.ts`）：runner 不在启动器外运行，没有 appExit 就在激活时报错。进程退出请求是宿主注入的能力，runner 自己不开 exit 后门。
 

@@ -2,18 +2,18 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/001-domain.md`。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     领域流与 Trigger 路径见 [设计抽象 §4](design-abstract.md#sec-4-events)。
 
 ## 001 Domain model
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 001 Domain model
 
     This document names the concepts of dsh-superagent and the rules each one keeps. The code, the tools the agents call, the panel and the other documents use these terms and no others. Following [000 Philosophy](proto-000-philosophy.md), the model holds only concepts the work needs, and a business need becomes an attribute of one of them.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     # 001 领域模型
 
@@ -21,7 +21,7 @@
 
 ## Flow
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Flow
 
@@ -39,7 +39,7 @@
       K -->|Channel| S
     ```
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 流程
 
@@ -59,7 +59,7 @@
 
 ## Concepts
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Concepts
 
@@ -85,7 +85,7 @@
 
     Aggregates: a Source holds its read position. A Thread holds its Subscriptions, its running Eval, which runs serially and merges Triggers that arrive meanwhile into the next batch, and its Decision history. A Ticket holds its Assignments, Channels and Inputs, and refers to Decisions by id.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 概念
 
@@ -113,7 +113,7 @@
 
 ## Rejected concepts
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Rejected concepts
 
@@ -123,16 +123,16 @@
     | Eval scheduling its own delayed Triggers | A condition that needs waiting is an ordinary Source, so Eval never depends back on Sources |
     | Waiting or revoked Eval states | Waiting belongs to Sources; an Eval that runs out of time queues its Triggers again, or ends `unavailable` |
     | At most one live Ticket per Thread | One Thread can carry several independent pieces of work; the assessment avoids duplicates from the Ticket list |
-    | An "append to Ticket" Decision | Appending is Subscription fan-out and needs no Eval |
+    | An “append to Ticket” Decision | Appending is Subscription fan-out and needs no Eval |
     | Admission checks on Subscriptions | A Subscription covers the whole Thread; the Mandate separates authorization from context |
     | Correlation that routes | Subscriptions route; Correlation only adds context |
     | Ticket state that follows the DSH Session | A Ticket can be handed off, resumed, or run by several Executors, so it defines its own state |
     | An Executor declaring that a person asked it to stop | Only Eval decides the strength of an end |
     | Cancelling running Tickets on a Policy change | A cancelled change leaves half-finished work; the change is recorded and delivered instead |
     | Locking all of an Executor Session's tools when it fails or blocks | It would refuse a person working directly in the Session, and the report after recovery; pausing automatic input is enough |
-    | Inferring "waiting on a person" from a report's free text | The classification needs structured facts; the Executor asks through a structured field |
+    | Inferring “waiting on a person” from a report's free text | The classification needs structured facts; the Executor asks through a structured field |
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 拒绝的概念
 
@@ -142,18 +142,18 @@
     | Eval 自行调度延迟 Trigger | 需要等待的条件由普通 Source 承担，Eval 从不反向依赖 Source |
     | Eval 的 waiting 或 revoked 状态 | 等待属于 Source；Eval 超时时将其 Trigger 重新入队，或以 `unavailable` 结束 |
     | 每条 Thread 最多一张 live Ticket | 一条 Thread 可承载多项独立工作；assessment 靠 Ticket 列表避免重复 |
-    | 「append to Ticket」类 Decision | 追加是 Subscription 扇出，不需要 Eval |
+    | “append to Ticket”类 Decision | 追加是 Subscription 扇出，不需要 Eval |
     | 对 Subscription 做准入检查 | Subscription 覆盖整条 Thread；Mandate 将授权与上下文分开 |
     | 用于路由的 Correlation | 路由靠 Subscription；Correlation 只添上下文 |
     | 跟随 DSH Session 的 Ticket 状态 | Ticket 可交接、恢复或由多个 Executor 运行，故自定状态 |
     | Executor 宣称某人要求它 stop | 只有 Eval 决定结束的强度 |
     | Policy 变更时取消运行中 Ticket | 取消变更会留下半成品；改为记录变更并送达 |
     | Executor Session 失败或 blocked 时锁死其全部工具 | 会拒绝人直接在 Session 中工作及恢复后的报告；暂停自动输入即可 |
-    | 从报告自由文本推断「等待某人」 | 分类需要结构化事实；Executor 通过结构化字段提问 |
+    | 从报告自由文本推断“等待某人” | 分类需要结构化事实；Executor 通过结构化字段提问 |
 
 ## What is reusable
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## What is reusable
 
@@ -166,7 +166,7 @@
     | Executor | A DSH Executor Session and a directory per Ticket, in an execution environment whose variables the Executor and the Sources register |
     | Channel | Feishu topic replies, GitHub comments and review thread replies |
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 何者可复用
 
@@ -181,7 +181,7 @@
 
 ## Glossary
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Glossary
 
@@ -224,7 +224,7 @@
     | Assignment | pending 待启动 · running 执行中 · ended 已结束 |
     | Report | progress 进展 · waiting 等待 · ready 就绪 · blocked 受阻 · failed 失败 · dropped 无需处理 |
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 术语表
 

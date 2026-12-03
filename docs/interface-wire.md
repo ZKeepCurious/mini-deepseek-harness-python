@@ -142,7 +142,7 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
 | `session/search` | 按查询过滤会话 | gateway/bad-request |
 | `session/create` | 新建会话（`cwd` 或 `workspaceId` 二选一、`sessionId` 可注入幂等、`agentPreset` 可选） | gateway/bad-request / workspace/not-found / agent-preset/conflict / session/conflict / gateway/internal |
 | `session/selectModel` | 设置模型 + `reasoningEffort`（先过模型可用性门） | gateway/bad-request / session/not-found / session/model-unavailable |
-| `session/modelCatalog` | 模型目录（可路由 provider 由「有 ≥1 目录模型」派生） | — |
+| `session/modelCatalog` | 模型目录（可路由 provider 由“有 ≥1 目录模型”派生） | — |
 | `session/initializeDefaultModel` | 登录后无 API key 时选首个可用账户模型 | session/provider-credentials-unavailable / session/provider-models-unavailable |
 | `session/canOpenWorkspacePath` | 工作区路径可达性检查 | — |
 | `session/openWorkspacePath` | 打开工作区 | gateway/bad-request |
@@ -188,8 +188,8 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
 关 WS 1008），彼此隔离——单流失败只发该流的 `error` 帧，不关连接、不波及其它流。
 帧分两个方向：浏览器上行四型（`open`/`item`/`end`/`cancel`），宿主下行三型（`item`/`end`/
 `error`），两向都要求字段集合精确匹配（客户端帧违例关 WS 1008）。三条长期流——会话历史流
-`session/follow`、宿主控制流 `session/control`、远程事件流 `$events`——共用「重连即重投完整
-快照」的收敛语义（§4.4）；终端、工作区、文件、作业、账户、提问端点流在 §4.5–§4.11 逐一展开。
+`session/follow`、宿主控制流 `session/control`、远程事件流 `$events`——共用“重连即重投完整
+快照”的收敛语义（§4.4）；终端、工作区、文件、作业、账户、提问端点流在 §4.5–§4.11 逐一展开。
 
 **浏览器 → 宿主**（文本帧四型；每型字段集合精确匹配，多一个键或缺一个键都拒并关 WS 1008）：
 
@@ -215,7 +215,7 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
  `end` 是半关（已缓冲的 `item` 仍可读尽）；`end` 之后再收 `item` → 该流以 Remote failure 中止，
  终态 `error` 帧 code `gateway/protocol`；缓冲超限 → `gateway/uplink-overflow`（消息带字节上限，
  `details` 带 `{endpoint}`）。两者都只杀本流、不关 WS。
- 紧跟 open 的 `item` 会排在该流 inbox 里等消费者，不因「先建流后派发」而丢。
+ 紧跟 open 的 `item` 会排在该流 inbox 里等消费者，不因“先建流后派发”而丢。
  `$events` 由网关自有（不走上行），open 即释放；其余端点的上行活到该流结束/取消/断连时释放。
 - 上行项由方法侧逐项解码（`web/uplink.py` 的 `UplinkItems`，上游 `GatewayInvocation.uplink`
  的 `UplinkDecoder`）：过该 endpoint 声明的 codec，未声明则走无损 JSON 校验（`NaN`/Infinity、
@@ -298,8 +298,8 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
  queues/jobs 块均不再发）；队列数据经 `inbox` 投影单元（`{next-turn, next-step}` 待处理
  消息）暴露，作业经 job-controller 的 `job/list` 流（§4.7）暴露。
 
-- 续帧（替换语义）：`{"type":"projection", "sessionId": "...", "key": "inbox",
- "value": {...}, "seq": <int>}`——投影单元整体替换（`sessionProjections.onChanged`
+- 续帧（替换语义）：`{“type”:“projection”, “sessionId”: “...”, “key”: “inbox”,
+ “value”: {...}, “seq”: <int>}`——投影单元整体替换（`sessionProjections.onChanged`
  广播），会话 dispose → 不再有对应投影帧。
 - `inbox` 投影值：`{next-turn: PendingMessage[], next-step: PendingMessage[]}`（上游
  InboxState）；PendingMessage = `{id, role, content: ContentBlock[], source}`（同消息模型）。
@@ -323,12 +323,12 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
 - 前端：`webui/src/wire/session-roster.ts` + `useBackend` 消费 `api-session/added|removed|status`
  增量维护会话列表；`SubagentPanel` 按 `parentSessionId` 列子会话并跳转。
 - 历史分页：`session/page`（`throughSeq` + `beforeSeq`）+ follow 快照 `hasMore` →
- Chat/Trajectory「加载更早消息」（`unwrapPageRecords`）。
+ Chat/Trajectory“加载更早消息”（`unwrapPageRecords`）。
 - 无重命名转发（`API_REMOTE_FORWARDED_EVENTS`，dsh-v0.2.0-rc.2）：`settings/document-updated`
  （`[ns, revision]`）、`deepseek-account/session-expired`、`deepseek-account/model-sign-in-required`、
  `credentials/record-updated`/`credentials/reference-updated`（`[subject]`）、`schedule/changed`、
  `plugin-manager/changed`、`permission-presets/catalog-changed`（后两者无参数：`mode: 'emit'`，
- 只表示「缓存失效，请重读」，见 `remote-events.ts`）。
+ 只表示“缓存失效，请重读”，见 `remote-events.ts`）。
 - `hasLiveClient`：仅当某条 `$events` 流的 signal 未中止时为 true（裸 socket 不计）。
 - waterfall：审批问询 `event="approval/request"`、`agentId=<会话 id>`、
  `request={toolName, callId?, reason?, displayReason?}`（上游 `ApprovalRequest`）：
@@ -342,12 +342,12 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
 
 ### 4.4 重连语义与心跳（三流统一约定）
 
-同上游 README：「reconnection reopens the `$events` stream；one-way notifications
-are **not** replayed after reconnect」「always return a complete opening snapshot followed
-by deltas」。
+同上游 README：“reconnection reopens the `$events` stream；one-way notifications
+are **not** replayed after reconnect”“always return a complete opening snapshot followed
+by deltas”。
 
 - **`session/follow` / `session/control`**：每次 open（含重连）都重投完整 `snapshot` / `baseline`
- 快照帧，随后以续帧增量推进。客户端只需「重开即重启，按 seq 与替换帧语义收敛」，无需游标
+ 快照帧，随后以续帧增量推进。客户端只需“重开即重启，按 seq 与替换帧语义收敛”，无需游标
  参数（wire 无 `since`）。
 - **`$events`**：新代次先发 `ready`（新 `clientId`）；对旧代次已转发过的单向 emit **不重放**
  （无 since 恢复游标，不算缺口）；**挂起的 waterfall 保留 `eventId` 跨代次重投**（新客户端
@@ -366,7 +366,7 @@ by deltas」。
 - 唯一一帧确认 `{"type":"retained"}`，此后**不再出帧**，流保持到本流被 `cancel`/断连，
  或该身份被 `terminal/close`（含会话 owner 拆解、控制器 dispose）关闭。进程自己退出
  **不**结束持窗（上游 `retention.ts` 的 `lifetime` 闩只随身份关闭而落）。
-- 载体差异（已登记）：上游 holders 集合的唯一作用是抑制「无人值守空闲回收」调度，
+- 载体差异（已登记）：上游 holders 集合的唯一作用是抑制“无人值守空闲回收”调度，
  mini 无该调度器，故持有不改变清理时机。
 - 错误：身份缺失/已关闭/owner 正在清理 → `terminal/unavailable`；命名空间未挂载 →
  `gateway/invocation-unavailable`（同 §4 头）。
@@ -449,7 +449,7 @@ by deltas」。
 - 一次变更的出帧顺序固定：先按新顺序给**新身份**发 `upsert`（已知名不再 upsert），顺序真变才发
  `order`，再 `archived`，最后 `pinned`（上游 `feed.ts` 的 `changed`）。`archived`/`pinned`
  都是全量替换（不是增量 diff）。
-- 断连期间的增量不重放：重连即新代次重发 `baseline`，消费者按「重开即全量」收敛（§4.4）。
+- 断连期间的增量不重放：重连即新代次重发 `baseline`，消费者按“重开即全量”收敛（§4.4）。
 - 前端：`webui/src/wire/workspaces.ts` 折叠 roster；`SessionList` 用 `archivedSessionIds`
  过滤活跃会话，归档/取消归档走 `workspace/archiveSession|unarchiveSession`。
 
@@ -571,8 +571,8 @@ unary `POST /api/account/<method>`；除 `getState`/`hasRunningAccountTasks`/`ca
  `{agentPreset, available}`）。
 - `agentPresets/select`（`{args:{sessionId, agentPreset}}`）→ 提交的 preset id（字符串）。
  **首回合前锁**：`turnBoundary` 投影判定 `openTurnStartSeq !== null || lastTurn > 0` →
- `agent-preset/locked`（details `{sessionId, agentPreset}`，消息 "This session has already
- started"）；合法则解析（未知 → `agent-preset/not-found`）并 append durable
+ `agent-preset/locked`（details `{sessionId, agentPreset}`，消息 “This session has already
+ started”）；合法则解析（未知 → `agent-preset/not-found`）并 append durable
  `agent-preset/selected {agentPreset}` 落盘后返回 id。
 - 错误码闭集新增 `agent-preset/locked`（`agent-preset/not-found`/`agent-preset/invalid` 既有）；
  未挂载 roster → `gateway/invocation-unavailable`。
@@ -732,7 +732,7 @@ id → `$events` waterfall → 浏览器经 `$events/result` 结算。
 徽章；答案编码见 `encodeQuestionAnswers`。named `wait` 建 `QuestionCard`：倒计时属卡片
 （focus 暂停、编辑/Take time 无限期）、`userQuestions/attachWait` 认领 Host 期限、
 超时 `ASK_TIMED_OUT` 后等投影 `continued` 再走 `userQuestions/answer`；有 `callId` 关
-闭 = hide（「打开提问」座），无名关闭 = `ASK_CANCELLED`。
+闭 = hide（“打开提问”座），无名关闭 = `ASK_CANCELLED`。
 
 ## 7. SPA 静态承载（`web/frontend.py`）
 
@@ -806,7 +806,7 @@ id → `$events` waterfall → 浏览器经 `$events/result` 结算。
 | `subagents.ts` | 子代理侧栏 re-export（`shortSessionId` 等） |
 | `workspace-tree.ts` | `workspace/follow` roster → `SessionList` 分组（`groupSessionsByWorkspace`） |
 | `feedback.ts` | `messageFeedback/list|put|delete` 解析与 RPC 封装 |
-| `job-follow.ts` | `job/follow` 输出预览（`readJobOutputPreview`，控制台「输出」） |
+| `job-follow.ts` | `job/follow` 输出预览（`readJobOutputPreview`，控制台“输出”） |
 | `workspace.ts` | unary `workspaceFiles/list|stat|read`（scope = `workspaceFileScopeId`）+ `/api/file` 绝对路径 URL |
 | `workspaces.ts` | §4.6 `workspace/follow` roster 折叠（baseline / upsert / remove / order / archived / pinned） |
 | `home-path.ts` | `session/list` 的 `cwd` home 前缀折 `~` |

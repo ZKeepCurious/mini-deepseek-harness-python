@@ -4,19 +4,19 @@
 
 ## 6. 从 0 到掌握的完整路线图 {#roadmap-6}
 
-下面把学习分为六个阶段。每一阶段都给出：目标、必读文档、必做练习、验收标准。建议用**笔记 + 一个"复现仓库"**贯穿始终（见第 7 章）。
+下面把学习分为六个阶段。每一阶段都给出：目标、必读文档、必做练习、验收标准。建议用**笔记 + 一个“复现仓库”**贯穿始终（见第 7 章）。
 
 | 阶段 | 目标 | 必读 | 必做 | 验收 |
 |---|---|---|---|---|
-| **P0 前置知识** | 补齐语言与协议基础 | TypeScript strict 基础；Python typing（Protocol/TypedDict/NewType）；JSON Schema；SSE；异步编程；对话 API 概念（role、tool calling、streaming） | 手写 10 行 SSE 解析器；用 curl 调一次 DeepSeek API 的流式 chat | 能口述"一次流式工具调用回合"的 wire 形状 |
-| **P1 建立图景** | 知道系统有哪些部件、如何连接 | README.md → docs/architecture.md → packages/README.md → docs/cordis-primer.md | 画出你自己的分层图 + ctx 服务地图 | 能讲清"为什么替换 Provider 能换掉整个产品" |
+| **P0 前置知识** | 补齐语言与协议基础 | TypeScript strict 基础；Python typing（Protocol/TypedDict/NewType）；JSON Schema；SSE；异步编程；对话 API 概念（role、tool calling、streaming） | 手写 10 行 SSE 解析器；用 curl 调一次 DeepSeek API 的流式 chat | 能口述“一次流式工具调用回合”的 wire 形状 |
+| **P1 建立图景** | 知道系统有哪些部件、如何连接 | README.md → docs/architecture.md → packages/README.md → docs/cordis-primer.md | 画出你自己的分层图 + ctx 服务地图 | 能讲清“为什么替换 Provider 能换掉整个产品” |
 | **P2 跑起来** | 可运行、可观察 | docs/development.md；apps/cli/README | `pnpm install` → `pnpm run build` → `pnpm dsh --profile headless "task"`；`pnpm dsh --profile web --dump-config` 观察组合树；`pnpm mock:llm` 无 key 跑通 | 能解释 `--dump-config` 输出的每一层来源 |
 | **P3 核心循环** | 完全掌握 turn/step 状态机 | docs/subsystems/session.md、core.md；docs/agent-lifecycle.md | 读 `packages/core/agent-loop/src` 主 driver；在代码里为 6 个核心包各写一段职责注释 | 能手绘完整 turn/step 时序（含 reject、request-error、turn-stopping 分支） |
 | **P4 事件溯源** | 掌握唯一数据源与持久化 | docs/subsystems/persistence.md、docs/persistence-catalog.md；读 `packages/session/session-persistence`（JSONL 单后端）+ `session-format-*`（相邻迁移链）源码 | 手动构造一个 JSONL 会话文件并写脚本回放 `deriveMessages()` 的等价逻辑 | 能解释 `interrupted` turn 与 surface replace 的语义 |
-| **P5 Cordis 深入** | 理解插件框架本体 | docs/cordis-tutorial/（动手教程）→ `vendor/cordis/src` 的 fiber/context/events；vendor/README.md 本地修改清单 | 读 18 项本地修改，挑 3 项（fiber 生命周期加固、include patch 语义、事务性协调）对应到测试文件 | 能解释"注册=可逆副作用"与 waterfall 短路语义 |
+| **P5 Cordis 深入** | 理解插件框架本体 | docs/cordis-tutorial/（动手教程）→ `vendor/cordis/src` 的 fiber/context/events；vendor/README.md 本地修改清单 | 读 18 项本地修改，挑 3 项（fiber 生命周期加固、include patch 语义、事务性协调）对应到测试文件 | 能解释“注册=可逆副作用”与 waterfall 短路语义 |
 | **P6 动手写插件 + 横向扩展口** | 从读者变成作者 | docs/cookbook/adding-a-tool.md、adding-a-package.md、adding-an-llm-adapter.md | 写一个最小工具插件并在 preset 中挂载；用 `agent/pre-step` 拦截一次请求；用 `tools/pre-execute` 加权限策略 | 插件能被 `--dump-config` 显示且行为可测 |
 
-!!! success "学习顺序建议"
+!!! success “学习顺序建议”
     不要一上来读所有子系统页。按 **P1 → P3 → P4 → P5 → P2 → P6** 的顺序最有收益：先懂循环与日志，再懂框架，再动手跑。能力扩展口逐个横向扫读放在 P6 之后。
 
 ### Mini P0～P5（本仓库 Python 路线）
@@ -38,9 +38,9 @@
 
 <div class="card" markdown>
 
-1. **黑盒路线（官方 SDK，最省力）**：直接安装 `deepseek-harness-sdk`（PyPI，import `deepseek_harness`），用 Python 驱动真实 harness 子进程（stdio JSON-RPC），观察它如何编排 turn/step、工具、持久化。**这是理解"运行时约定"最便宜的方式。**
-2. **白盒路线（读 TS，翻译成 Python）**：把第 6 章的阅读路径走完，对每个核心概念写一份"Python 对照笔记"（见 7.2 映射表）。目的是**用 Python 重述约定**：读懂 TS 语义后，用 Python 重新表达这些约定，不必逐行照抄。
-3. **复现路线（迷你 harness）**：用纯 Python 从零实现一个"最小可用的核心子集"（见 7.3）。这是唯一能证明你真正掌握的方式。
+1. **黑盒路线（官方 SDK，最省力）**：直接安装 `deepseek-harness-sdk`（PyPI，import `deepseek_harness`），用 Python 驱动真实 harness 子进程（stdio JSON-RPC），观察它如何编排 turn/step、工具、持久化。**这是理解“运行时约定”最便宜的方式。**
+2. **白盒路线（读 TS，翻译成 Python）**：把第 6 章的阅读路径走完，对每个核心概念写一份“Python 对照笔记”（见 7.2 映射表）。目的是**用 Python 重述约定**：读懂 TS 语义后，用 Python 重新表达这些约定，不必逐行照抄。
+3. **复现路线（迷你 harness）**：用纯 Python 从零实现一个“最小可用的核心子集”（见 7.3）。这是唯一能证明你真正掌握的方式。
 
 </div>
 
@@ -49,14 +49,14 @@
 | dsh 的 TypeScript 概念 | Python 对应物 | 关键要点 |
 |---|---|---|
 | Service Definition / Provider / Consumer 扩展口 | `abc.ABC` + `Protocol`；Provider 注册在模块级注册表 | 接口要覆盖完整生命周期与错误码；Consumer 只依赖接口不依赖实现 |
-| 声明合并（`declare module` 扩展 Map） | 注册表 dict + `Literal` 联合；`get_type_hints` 反射 | "Map → derived-union" 用 `Union[...]` 或 `TypeAlias` 表达；扩展 = 注册新键 |
+| 声明合并（`declare module` 扩展 Map） | 注册表 dict + `Literal` 联合；`get_type_hints` 反射 | “Map → derived-union” 用 `Union[...]` 或 `TypeAlias` 表达；扩展 = 注册新键 |
 | `Branded<B>` 品牌化 ID | `typing.NewType`（如 `SessionId = NewType("SessionId", str)`） | 编译期隔离；运行时就是 str |
 | 可逆副作用（effects + disposer） | `contextlib.AbstractContextManager` 或 `__enter__/__exit__` | `register()` 返回 `Callback`；退出栈顺序回滚 |
 | waterfall / emit / parallel / serial 事件 | 事件总线：四种 dispatch 策略（链式 next、广播、asyncio.gather、顺序 await） | waterfall 必须显式 `next()`；不调 next 即短路 |
 | `SessionEventMap` 判别联合 | `TypedDict` + `Literal["turn/start", …]` + `switch/match` | 事件必须可无损 JSON 序列化；追加式日志 seq=len |
 | `deriveMessages()` 投影 | 纯函数 `derive_messages(events) -> list[Message]` | surface 节点（append/replace）决定历史顺序；attempt 不投影 |
 | 工具 schema DSL + JSON Schema 子集 | `jsonschema` 库 + 自写参数/输出校验器 | 输出必须有 canonical schema；参数先物化再冻结 |
-| turn/step 状态机（agent-loop） | `asyncio.Task` 状态机（idle/running） | turn 打开于认领前；"零 step turn"也须持久化 |
+| turn/step 状态机（agent-loop） | `asyncio.Task` 状态机（idle/running） | turn 打开于认领前；“零 step turn”也须持久化 |
 | 流式 StreamChunk 协议 | dataclass + `AsyncIterator[StreamChunk]` | usage 在 finish 前；tool 参数保持原始 JSON 字符串 |
 | 作用域化注册（per-agent ctx） | 每 agent 一个注册表实例，父子链式查找（继承/遮蔽） | 作用域注册随 fiber 卸载而撤销；restrict 过滤继承工具 |
 | JSONL 持久化 + 崩溃恢复 | **zstd 拼接帧容器** + 一行一事件 + generation 文件名 `session.v4.jsonl[.zstd]`（`compression='none'` 退回明文 `.jsonl`）；启动回放时合成 `interrupted` turn（`commit_repair` 追加 closers），torn 尾部读路径截断；released 旧格式经相邻迁移链（v0→v1→v2→v3→v4）读入 | seq 连续；未知事件类型拒绝加载（fail-closed，`ignorable: true` 豁免放行）；`SESSION_FORMAT_VERSION = 4` 双向拒读 |
@@ -70,10 +70,10 @@
 
 ### 7.3 迷你复现项目清单（MiniHarness，用 Python）
 
-!!! note "与手册的关系"
+!!! note “与手册的关系”
     从 0 到 1 实现核心系统的分章教程（每章 = 概念 → 最小可运行代码 → 解释 → 测试/硬性规定 → 可选练习）位于 <span class="path">docs/chapters/</span>（章节目录见 <span class="path">docs/index.md</span>），配套代码 <span class="path">miniharness/</span>。下表与手册 01~05 章骨架对应。
 
-建议用 6 个递进的项目把核心吃透。每个项目都要**配测试 + 配 README**，最后能跑通一个"文本 + 一个工具 + 会话持久化"的端到端 demo。
+建议用 6 个递进的项目把核心吃透。每个项目都要**配测试 + 配 README**，最后能跑通一个“文本 + 一个工具 + 会话持久化”的端到端 demo。
 
 <div class="grid2">
 
@@ -101,7 +101,7 @@
 - 实现四种派发：emit / waterfall(next 短路) / parallel / serial。
 - 实现作用域：`create_scope` + 父子注册表查找 + 卸载回滚。
 
-<p class="toc-hint">验收：写一个"权限策略"插件挂到 pre-execute waterfall，能拒绝并留痕。</p>
+<p class="toc-hint">验收：写一个“权限策略”插件挂到 pre-execute waterfall，能拒绝并留痕。</p>
 
 </div>
 
@@ -165,8 +165,8 @@
 
 ### 7.4 核心之外的扩展能力
 
-!!! note "本节定位"
-    六步迷你复现（§7.3）覆盖"技术核心"；下列能力按上游契约实现于 `miniharness/`（对照 `docs/architecture.md` 映射表），是**从核心走向产品化**的增量面。每项一句话说明做什么、落在哪。
+!!! note “本节定位”
+    六步迷你复现（§7.3）覆盖“技术核心”；下列能力按上游契约实现于 `miniharness/`（对照 `docs/architecture.md` 映射表），是**从核心走向产品化**的增量面。每项一句话说明做什么、落在哪。
 
 | 能力 | 一句话功能描述 | 所在 |
 |---|---|---|
@@ -177,8 +177,8 @@
 | PTC 运行时 | programmatic tool calls：模型写程序、程序内经绑定调用工具；CPython 子进程执行 + 正交失败分类 | `ptc_runtime/` |
 | `run_code` 工具 | PTC 模式的模型侧入口：绑定枚举 agent 可见工具，子派发落 `tool/ptc-dispatch*` 审计事件 | `ptc/run_code.py` |
 
-!!! warning "复现的取舍"
-    复现目标是**掌握约定与硬性规定**，不是逐行移植。跳过：声明合并、双面打包、生成器门禁、HMR 热重载、typert 类型图、Web 客户端。保留：事件溯源、插件副作用、waterfall、作用域、工具管线、状态机、持久化恢复、配置组合——这些是"技术核心"本身。
+!!! warning “复现的取舍”
+    复现目标是**掌握约定与硬性规定**，不是逐行移植。跳过：声明合并、双面打包、生成器门禁、HMR 热重载、typert 类型图、Web 客户端。保留：事件溯源、插件副作用、waterfall、作用域、工具管线、状态机、持久化恢复、配置组合——这些是“技术核心”本身。
 
 ## 8. 实操资源索引
 
@@ -228,7 +228,7 @@
 <ul class="checklist">
   <li>能画出 5 层架构与 ctx 服务地图</li>
   <li>能手绘 turn/step 完整时序（含 reject / request-error / turn-stopping 分支）</li>
-  <li>能解释"模型可见 ⟺ 已记录"并知道为何新增模型可见输入要加 session 事件</li>
+  <li>能解释“模型可见 ⟺ 已记录”并知道为何新增模型可见输入要加 session 事件</li>
   <li>能解释 waterfall 的 `next()` 语义与四种派发模式</li>
   <li>能说清能力扩展口三角色为什么缺一不可</li>
   <li>能说清 JSONL 单后端 + 崩溃恢复 `interrupted` turn</li>

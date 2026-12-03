@@ -11,7 +11,7 @@
 
 事件溯源日志是给机器读的，人怎么看一次会话？Trajectory 给出的答案是**投影**：把同一份日志折叠成按 turn 组织的可检查台账。本章讲这个折叠怎么算——事件流进，`TrajectorySnapshot` 出。
 
-Trajectory 是 web 专属的"Agent 的 DevTools"：按 turn 组织的事件台账，带 Overview 时间线（TTFT 两色）、局部检查器、搜索、虚拟化滚动。设计上它不是独立数据系统——没有 session-timeline 包，不额外写入磁盘，就是同一份会话日志的浏览器端折叠（`packages/client/ui-trajectory/README.md`）。这样日志是唯一数据源，折叠永远可重放、可纠正。
+Trajectory 是 web 专属的“Agent 的 DevTools”：按 turn 组织的事件台账，带 Overview 时间线（TTFT 两色）、局部检查器、搜索、虚拟化滚动。设计上它不是独立数据系统——没有 session-timeline 包，不额外写入磁盘，就是同一份会话日志的浏览器端折叠（`packages/client/ui-trajectory/README.md`）。这样日志是唯一数据源，折叠永远可重放、可纠正。
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
 上游折叠的三个要点：
 
 1. **折叠是纯函数**：每个折叠 target 用独立 definition（`match/update/finalNode`）物化，无副作用、可重入（`trajectory-*-definition.ts`）；
-2. **保留边界**：设计笔记明确拒绝"把日志拍平成裸记录流"——Turn/Step/Request 边界保留因果结构（`.agents/notes/archived/feature/2026-07-27-trajectory-inspection-ledger.md`）；
+2. **保留边界**：设计笔记明确拒绝“把日志拍平成裸记录流”——Turn/Step/Request 边界保留因果结构（`.agents/notes/archived/feature/2026-07-27-trajectory-inspection-ledger.md`）；
 3. **产物是快照**：`TrajectorySnapshot` 含 `systemPrompts?`、`eventNodes`、`eventLocations`、`requests`、`callSchemas`、`partial`、`runningCalls`（`trajectory-contract.ts`）。
 
 ## 10.2 mini 复现：`fold_trajectory`
@@ -63,7 +63,7 @@ class TrajectoryNode:
 扫完后做两件事：
 
 - 把消息节点按 turn 归并进摘要（user/assistant 文本累积、tool-call 计数），并补每个 turn 的 `ended_at`；
-- 判定 `partial`：折叠结束时如果还有一个打开的 turn（只有 `turn/start` 没有配对的 `turn/end`），`partial=True`，该 turn 的 `ended_at` 为 `None`，`duration_ms` 返回 `None`——这就是"崩溃尾部"。
+- 判定 `partial`：折叠结束时如果还有一个打开的 turn（只有 `turn/start` 没有配对的 `turn/end`），`partial=True`，该 turn 的 `ended_at` 为 `None`，`duration_ms` 返回 `None`——这就是“崩溃尾部”。
 
 **节点顺序**：`snapshot.nodes` 就是事件到达顺序。事件 seq 单调递增，所以它等价于按 seq 排序；上游是把 contributions 先按 `anchorSeq` 排序、最终节点再按 `seq` 排序（`trajectory-snapshot-builder.ts`），结果相同。`assistant` 与 `user` 节点的 `id` 前缀不同（`assistant-1`、`user-1`），计数器各算各的。
 
@@ -96,7 +96,7 @@ snapshot.format_text # 终端可读台账（turn 分组 + 缩进 + 耗时）
 
 ## 10.4 与 headless 的关系
 
-`summarize`（第 7 章）是"投影"的一次极简使用：`firstSeq` 起、turn/start 之后收集、最后一条非空文本胜出。折叠引擎是它的泛化：同一份事件流，可以只取最后文本（headless），也可以展开成完整台账（web Trajectory），还可以序列化成 JSON 给 CI 断言：
+`summarize`（第 7 章）是“投影”的一次极简使用：`firstSeq` 起、turn/start 之后收集、最后一条非空文本胜出。折叠引擎是它的泛化：同一份事件流，可以只取最后文本（headless），也可以展开成完整台账（web Trajectory），还可以序列化成 JSON 给 CI 断言：
 
 ```python
 fold_events_json(events) # {"partial":…, "turns":[…], "requests":[…]}
@@ -114,7 +114,7 @@ fold_events_json(events) # {"partial":…, "turns":[…], "requests":[…]}
 
 ## 10.6 检查点
 
-1. 说出"投影"设计的价值：日志唯一数据源，折叠可重放可纠正。
+1. 说出“投影”设计的价值：日志唯一数据源，折叠可重放可纠正。
 2. 解释 turn 摘要为什么必须由 turn/start 驱动（而不是从消息推断）。
 3. 手动构造一个崩溃尾部事件流，观察 partial 标记与 duration=None。
 4. 说出 mini 折叠引擎（`client/trajectory.py`）相对上游的简化：折叠语义一致，无 UI 层；`nodes`/`eventNodes`、`turns` 等字段的映射见 §10.2 表。

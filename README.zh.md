@@ -6,7 +6,7 @@
 
 **Mini DeepSeek Harness** 用 Python 复现 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，[DeepSeek AI](https://deepseek.com) 开源 Agent 运行时）的核心约定，目标是可直接上生产。依赖 `httpx`、`filelock`、`watchdog`、`pyyaml`；Web 传输层为可选 extra：`pip install ".[web]"`（`fastapi` + `uvicorn`）。
 
-上游建立在「一切皆插件」与 [Cordis](https://github.com/cordiverse/cordis) 之上（论文：[_A Programming Paradigm for Spatiotemporal Composability_](https://github.com/cordiverse/paper)）。本仓库重建：事件溯源会话、插件事件总线、turn/step Agent Loop、能力扩展口三角色（Service Definition / Provider / Consumer）。
+上游建立在“一切皆插件”与 [Cordis](https://github.com/cordiverse/cordis) 之上（论文：[_A Programming Paradigm for Spatiotemporal Composability_](https://github.com/cordiverse/paper)）。本仓库重建：事件溯源会话、插件事件总线、turn/step Agent Loop、能力扩展口三角色（Service Definition / Provider / Consumer）。
 
 > **面向生产的复现，不是逐字节移植**；与 DeepSeek AI 官方无关联。wire、会话日志、可靠性/安全/互操作以生产就绪为准；与上游偏差显式登记。
 >

@@ -2,10 +2,10 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/003-execution.md`。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     Worker 层与异步 shell 见 [设计抽象 §3](design-abstract.md#sec-3-two-layer)–[§5](design-abstract.md#sec-5-interaction)。本节保留全文原文与译文。
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 003 Execution
 
@@ -113,7 +113,7 @@
 
     Chat Channels receive one final notice about the pull-request outcome. GitHub already displays the outcome on the pull request itself. Removing a Ticket's Subscription to a pull request also stops it following that pull request.
 
-    "Awaiting review" therefore means a `ready` Report with a pull request.
+    “Awaiting review” therefore means a `ready` Report with a pull request.
 
     ### Follow-ups and context Threads
 
@@ -155,7 +155,7 @@
 
     ### Restart
 
-    Running Assignments end with "host restarted" and new ones start with a recovery note that tells the Executor to check its directory, git history and GitHub before repeating any outside action, oldest Ticket first.
+    Running Assignments end with “host restarted” and new ones start with a recovery note that tells the Executor to check its directory, git history and GitHub before repeating any outside action, oldest Ticket first.
 
     Assignments that are waiting, ready, blocked or failed stay as they are, unless an Input reached them after that Report, in which case they start again too.
 
@@ -219,7 +219,7 @@
 
     A stored Source configuration that its kind rejects disables that Source instance.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     # 003 执行
 
@@ -327,7 +327,7 @@
 
     Chat Channel 收到关于 PR 结果的一条最终通知。GitHub 已在 PR 本身展示结果。移除 Ticket 对某 PR 的 Subscription 也停止跟随该 PR。
 
-    因此「等待审查」指带 pull request 的 `ready` Report。
+    因此“等待审查”指带 pull request 的 `ready` Report。
 
     ### Follow-up 与上下文 Thread
 
@@ -369,7 +369,7 @@
 
     ### Restart
 
-    运行中的 Assignment 以「host restarted」结束；新的以恢复说明开始，要求 Executor 在重复任何对外动作前检查目录、git 历史与 GitHub，最旧 Ticket 优先。
+    运行中的 Assignment 以“host restarted”结束；新的以恢复说明开始，要求 Executor 在重复任何对外动作前检查目录、git 历史与 GitHub，最旧 Ticket 优先。
 
     处于 waiting、ready、blocked 或 failed 的 Assignment 保持不变，除非该 Report 之后有 Input 到达，则也再次启动。
 

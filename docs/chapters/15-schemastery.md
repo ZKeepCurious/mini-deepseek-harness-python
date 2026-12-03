@@ -9,7 +9,7 @@
 
 ## 15.1 这一章要做什么
 
-第 13 章提到 `Service._resolve_config` 把 intercept 配置合并成一份 dict——但"配置"从哪来、长什么样、怎么保证插件作者填的不是乱码？dsh 用一个独立的配置 schema 引擎 **schemastery**（vendored，同 `@deepseek-ai/schemastery`）来回答：
+第 13 章提到 `Service._resolve_config` 把 intercept 配置合并成一份 dict——但“配置”从哪来、长什么样、怎么保证插件作者填的不是乱码？dsh 用一个独立的配置 schema 引擎 **schemastery**（vendored，同 `@deepseek-ai/schemastery`）来回答：
 
 - **声明式 schema**：用 `S.string` / `S.object({...})` / `S.union([...])` 描述一份配置的形状；
 - **解析时校验并规整**：`Schema.resolve(data, schema)`（或实例 `schema(data)`）同时做类型检查、默认值注入、范围/步长约束、宽松模式改写，返回规整后的值（`resolve` 返回 `[value]` 单元素列表，`__call__` 取 `[0]`）或带 `$path` 前缀的 `SchemaValidationError`；
@@ -28,7 +28,7 @@ schemastery 的核心只有一个对象：**`Schema`**。它同时是：
 | **分发器** | `Schema.resolve(data, schema, options, strict)` 按 `schema.type` 派发到 17 类 resolver |
 | **构建器** | `schema.required` / `.default(x)` / `.min(0)` 等方法返回**新** Schema（克隆语义，不修改原节点） |
 
-为什么需要"17 类 resolver + 一个分发器"而不是一堆 `validate_xxx` 函数？因为 schema 是递归嵌套的（object 的字段又是 schema，array 的 item 又是 schema），统一走 `Schema.resolve` 递归下降，配合 `Options`（autofix / ignore / path / strict）就能在任意深度上一致地处理默认值、宽松改写、错误路径前缀。
+为什么需要“17 类 resolver + 一个分发器”而不是一堆 `validate_xxx` 函数？因为 schema 是递归嵌套的（object 的字段又是 schema，array 的 item 又是 schema），统一走 `Schema.resolve` 递归下降，配合 `Options`（autofix / ignore / path / strict）就能在任意深度上一致地处理默认值、宽松改写、错误路径前缀。
 
 ```mermaid
 flowchart TD
@@ -114,7 +114,7 @@ def max(self, value):
  return self._copy(meta)
 ```
 
-注意 `default` 不只是"填个缺省"：字段缺失时走 `Schema.resolve` 的 **nullable 分支**（`schema.py`）。**`required` 为真 → 直接抛 `missing required value`，跟有没有 default 无关**；只有**非 required 且配置了 `default`** 才注入默认值（同上游 `index.ts`；object resolver 本身在 `index.ts`）。
+注意 `default` 不只是“填个缺省”：字段缺失时走 `Schema.resolve` 的 **nullable 分支**（`schema.py`）。**`required` 为真 → 直接抛 `missing required value`，跟有没有 default 无关**；只有**非 required 且配置了 `default`** 才注入默认值（同上游 `index.ts`；object resolver 本身在 `index.ts`）。
 
 其余的构建器各管一段：`min` / `max` / `step` 在 number resolver 里做范围与步长校验（`checkWithinRange` `index.ts` 加 `isMultipleOf` `index.ts`）；`pattern` 在 string resolver 里校验（`index.ts`）；`role` / `link` 是给 config-doc 与 web 配置面用的元信息，不参加校验，只进 `toJSON`。
 
@@ -136,22 +136,22 @@ except SchemaValidationError as e:
 
 ### 4. 复合 resolver（object / union / intersect / transform / bitset）
 
-- **object**：遍历 `self.dict` 每个字段递归 `resolve`；缺字段看 `required`/`default`（见步骤 2）。未知键：**非 strict 默认保留（merge 进结果）；`strict` 模式下不合并（丢弃）**（`schema.py`）。`loose` 与未知键无关——它只把 resolver 校验失败改写回默认值（`schema.py`）。`adapted` 回写让 resolver 能"改写后返回规整值"。
+- **object**：遍历 `self.dict` 每个字段递归 `resolve`；缺字段看 `required`/`default`（见步骤 2）。未知键：**非 strict 默认保留（merge 进结果）；`strict` 模式下不合并（丢弃）**（`schema.py`）。`loose` 与未知键无关——它只把 resolver 校验失败改写回默认值（`schema.py`）。`adapted` 回写让 resolver 能“改写后返回规整值”。
 - **array / dict / tuple**：对 item / 值 / 每个位置递归；`tuple` 按位置对 `list` 逐个 resolve，长度不符报错。
-- **union**：依次试每个候选，第一个不抛错者胜；全失败则报"未匹配任一分支"。
-- **intersect**：把多个 schema 的解析结果浅合并（上游 `index.ts` 的 intersect resolver —— 常用于"基础 schema + 额外约束"叠加）。
+- **union**：依次试每个候选，第一个不抛错者胜；全失败则报“未匹配任一分支”。
+- **intersect**：把多个 schema 的解析结果浅合并（上游 `index.ts` 的 intersect resolver —— 常用于“基础 schema + 额外约束”叠加）。
 - **transform**：`S.transform(source, callback)` 先 resolve `source` 得到中间值，再 `callback(中间值)` 产出最终值（callback 在 Python 载体下只收 callable，不做字符串 eval——上游 `new Function` 是 JS 反序列化路径，mini 标注为差异）。
 - **bitset**：工厂收**字典** `S.bitset({"a": 1, "b": 2})`（同上游，非数值项被过滤掉，`_build_bitset` `schema.py`）；解析时只收**数字**或**位名的 list/tuple**——`schema(["a","b"])` 得 `3`（`_resolve_bitset` `schema.py`；既不收单个字符串也不收 set，收 `"a"`/`{"a"}` 会报 `expected number or array`）。config-doc 用它渲染多选项。
 - **lazy**：`S.lazy(lambda: some_schema)` 延迟构造，打破递归 schema 的循环引用（上游 `index.ts`）。
 
 ### 5. 序列化与简化（toJSON / toString / i18n / simplify）
 
-配置面是"机器读 + 人读"两用的，schemastery 给两套投影：
+配置面是“机器读 + 人读”两用的，schemastery 给两套投影：
 
 - **`toJSON`**：产出 JSON-Schema 风格规格 `{type, ...meta, inner?, dict?, list?}`，`uid` + `refs` 共享序列化（上游 `index.ts`）——config-doc 与 web 配置面靠它渲染表单。mini 里 `settings/forms.py` 与 `boot/config_schema.py` 消费这个形状。
 - **`toString`**：人类可读描述，每种 type 一个 formatter（`formatters` 表 `index.ts`，如 object 渲染成 `{ key: <inner>, ... }`），供 CLI / 日志展示。
 - **`i18n` / `mergeDesc`**：多语言描述合并（`mergeDesc` `index.ts`，把 `$description` / `$desc` 按 locale 合并）——配置项的说明文字可随语言切换。
-- **`simplify(value)`**：把一份已解析数据再压成"最简化"表示（dict-aware 的 `deepEqual` 去掉冗余，上游 `index.ts`），常用于配置持久化时只存"与默认不同的部分"。
+- **`simplify(value)`**：把一份已解析数据再压成“最简化”表示（dict-aware 的 `deepEqual` 去掉冗余，上游 `index.ts`），常用于配置持久化时只存“与默认不同的部分”。
 
 ### 6. `~standard` 协议面
 
@@ -159,7 +159,7 @@ except SchemaValidationError as e:
 
 mini 在 `core/schema.py` 的 `resolve_config` 里保留了这个消费面：直接 `schema['~standard'].validate(config)`（同上游 `fiber.ts`），错误经 `ValidationError`（`schema.py`）聚合成 `invalid config:\n - <msg> (at <path>)`。
 
-这里没有"把 cordis 配置对象编译成 Schema"的 `_build_config_schema`：插件的 `Config` 本身就是作者写的 `S.object({...})` Schema。插件装载时，`Fiber._resolve_config`（`core/scope.py`）先走 `internal/config` waterfall，再从 `fiber.runtime["Config"]` 取出作者声明的 Schema，交给 `resolve_config` 校验；`resolve_config` 只做 validate，不反向生成 Schema。
+这里没有“把 cordis 配置对象编译成 Schema”的 `_build_config_schema`：插件的 `Config` 本身就是作者写的 `S.object({...})` Schema。插件装载时，`Fiber._resolve_config`（`core/scope.py`）先走 `internal/config` waterfall，再从 `fiber.runtime["Config"]` 取出作者声明的 Schema，交给 `resolve_config` 校验；`resolve_config` 只做 validate，不反向生成 Schema。
 
 ## 15.4 mini 里它长在哪
 
@@ -202,4 +202,4 @@ python -m unittest tests.test_schema_full -v
 
 ## 15.8 收尾
 
-schemastery 用一棵可调用、可克隆、可序列化的 Schema 树，把"配置长什么样、怎么校验、怎么渲染表单"收进一个引擎：它既是插件作者写配置时的类型约束，又是框架生成配置 UI 的数据源（经 `~standard` 协议接入 Cordis `resolveConfig`）。
+schemastery 用一棵可调用、可克隆、可序列化的 Schema 树，把“配置长什么样、怎么校验、怎么渲染表单”收进一个引擎：它既是插件作者写配置时的类型约束，又是框架生成配置 UI 的数据源（经 `~standard` 协议接入 Cordis `resolveConfig`）。

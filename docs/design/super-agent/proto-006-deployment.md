@@ -2,10 +2,10 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/proto-006-deployment.md`（274 行）。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     论文持久化 vs prototype 单机部署见 [设计抽象 §6](design-abstract.md#sec-6-persistence)。
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 006 Deployment
 
@@ -279,10 +279,10 @@
     | The panel says dsh-superagent is not answering | It is restarting, or did not start because of its configuration; the DeepSeek Harness log names the cause |
     | `dsh-superagent configuration has keys it does not use` (log) | Remove the named keys; the message says where each value lives now |
     | The log says the plugin is incompatible with the running dsh | Install a DeepSeek Harness version within the `engines.dsh` range |
-    | The panel shows "Failed to load plugins" after a DeepSeek Harness upgrade | Restart the running instance |
+    | The panel shows “Failed to load plugins” after a DeepSeek Harness upgrade | Restart the running instance |
     | Nothing happens after a mention | Check that the author is on the Source's allowed list, the Source is on, and processing is not paused. On GitHub, a mention added by editing an Issue's body is not received; mention the agent in a comment |
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     # 006 部署
 
@@ -556,5 +556,5 @@
     | 面板称 dsh-superagent 无响应 | 正在重启，或配置导致未启动；DeepSeek Harness 日志指明原因 |
     | `dsh-superagent configuration has keys it does not use`（日志） | 删除所指键；消息说明各值现处位置 |
     | 日志称插件与运行中 dsh 不兼容 | 安装 `engines.dsh` 范围内的 DeepSeek Harness 版本 |
-    | DeepSeek Harness 升级后面板显示 "Failed to load plugins" | 重启运行中的实例 |
+    | DeepSeek Harness 升级后面板显示 “Failed to load plugins” | 重启运行中的实例 |
     | mention 后无反应 | 检查作者在 Source 允许列表、Source 已开、处理未暂停。GitHub：编辑 Issue 正文添加的 mention 不会收到；请在评论中 @ agent |

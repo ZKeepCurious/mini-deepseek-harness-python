@@ -2,18 +2,18 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/008-cookbook.md`（426 行）。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     扩展 Source 实现指南见 [设计抽象 §7](design-abstract.md#sec-7-prototype)。
 
 ## 008 Cookbook
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 008 Cookbook
 
     This cookbook shows how to extend dsh-superagent. It uses the terms in [001 Domain model](proto-001-domain.md) and [002 Authorization](proto-002-authorization.md), and the components in [007 Architecture](proto-007-architecture.md).
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     # 008 开发手册
 
@@ -21,7 +21,7 @@
 
 ## Add a Source
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## Add a Source
 
@@ -37,7 +37,7 @@
 
     Put the kind and its plugin entry in `src/sources/webhook.ts`, following `src/sources/github.ts`. If the Source grows, split translation, Channel and polling code into separate modules as the Feishu Source does.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ## 新增一种 Source
 
@@ -55,7 +55,7 @@
 
 ## 实现步骤（1–11）
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### 1. Map the events onto the domain
 
@@ -451,7 +451,7 @@
     - the plugin: `apply` registers the kind and reports `setupPending` while setup waits, its disposers unregister the kind, and a failure that escapes the loop becomes the Source's health instead of an unhandled rejection;
     - the Source's part of the Policy and its admission rows, as `tests/registry.spec.ts` and `tests/policy.spec.ts` check the Feishu Source's.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### 1. 将事件映射到领域
 
@@ -849,7 +849,7 @@
 
 ## Checklist
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ### Checklist
 
@@ -865,7 +865,7 @@
     10. Add the build entry, the export and the `cordis.patch.yml` insert, and list the module and its spec in the tables of [007 Architecture](proto-007-architecture.md).
     11. Test it as `tests/sources.spec.ts` tests the other Sources.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     ### 检查清单
 

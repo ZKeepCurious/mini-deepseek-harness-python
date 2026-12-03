@@ -16,12 +16,12 @@
 
 ### 7.7.2 prompt 的结算语义
 
-同步模型下 `prompt` 直接跑完整回合再返回 stopReason，等价于上游"等到 whole-agent idle"：
+同步模型下 `prompt` 直接跑完整回合再返回 stopReason，等价于上游“等到 whole-agent idle”：
 
-1. session 必须存在（unknown → invalid params）；已有 inflight → 拒绝（"a prompt is already in flight for this session"）；
+1. session 必须存在（unknown → invalid params）；已有 inflight → 拒绝（“a prompt is already in flight for this session”）；
 2. 只支持 `text` 与 `resource_link`（resource_link 渲染为显式文本引用，不静默丢弃）；空 prompt 拒绝；
 3. turn/end reason → stopReason 映射（`codec.ts` 同构）：`completed→end_turn`、`max-tokens→max_tokens`、`aborted→end_turn`（`cancelled` 保留给显式 client 取消）、`interrupted→cancelled`、`blocked/error→end_turn`；
-4. turn/end kind='error' → 以 "turn failed: …" 立即拒绝（模型失败直接表现为 prompt 错误）。
+4. turn/end kind='error' → 以 “turn failed: …” 立即拒绝（模型失败直接表现为 prompt 错误）。
 
 ### 7.7.3 审批桥
 
@@ -34,7 +34,7 @@
 3. prompt：未知 session / inflight / 空 prompt / 非 text·resource_link 内容 → 拒绝；回合真实跑完（turn/start + turn/end 落日志）。
 4. stopReason 映射表逐项与上游一致。
 5. 审批桥：callId 缺失委派；allow-once/reject-once/cancelled 三态映射；默认 answerer 允许（测试注入可换）。
-6. close 后一切请求 → internal error（-32603，文案 "the ACP bridge has been disposed"，acp.py）。
+6. close 后一切请求 → internal error（-32603，文案 “the ACP bridge has been disposed”，acp.py）。
 
 验证：`python -m unittest tests.test_acp -v`。
 

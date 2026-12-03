@@ -2,12 +2,12 @@
 
 <p class="lead">对应论文第 2 节（Router 层与 Worker 层）。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     系统解读见 [设计抽象 §3](design-abstract.md#sec-3-two-layer)。本节保留原文与译文；prototype 对照见主文 [§7](design-abstract.md#sec-7-prototype)。
 
 ## 2. A Two-Layer Architecture
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     To provide both continuous interaction across channels and efficient concurrency across tasks, the system faces a fundamental trade-off between continuity and throughput in how it organizes its underlying sessions.
 
@@ -15,15 +15,15 @@
 
     Conversely, opening a new independent Session for every event maximizes concurrent throughput. But when tasks are not completely independent, the lack of global context leaves their results disconnected. Having multiple Sessions reply independently to the user also creates confusion.
 
-    To balance continuity and throughput, we can separate "maintaining global continuity" from "high-concurrency execution" into two different layers: a persistent Router layer handles human interaction and global coordination (Section 2.1), while a Worker layer executes specific tasks concurrently in isolated contexts (Section 2.2), as shown below.
+    To balance continuity and throughput, we can separate “maintaining global continuity” from “high-concurrency execution” into two different layers: a persistent Router layer handles human interaction and global coordination (Section 2.1), while a Worker layer executes specific tasks concurrently in isolated contexts (Section 2.2), as shown below.
 
     With this two-layer architecture, the underlying system takes over context management and concurrent execution. Sessions become less visible to users, who always interact with the same Super-agent. From this perspective, making users manage Sessions manually is largely an inherited design habit from the underlying LLM APIs. Sessions should be an implementation detail of the system, not a cognitive burden for users.
 
     In existing designs, a Session serves both technical context management and user-facing project management. Once the product experience is decoupled from the underlying Session, user-facing project management is no longer constrained by it. Deciding what interaction and task management experience to expose becomes a separate product question. We discuss this later in the article.
 
-    The "two layers" here describe a logical division of responsibilities. Neither layer has to be implemented as a single Session; each can have its own internal structure. We describe the Router and Worker layers below.
+    The “two layers” here describe a logical division of responsibilities. Neither layer has to be implemented as a single Session; each can have its own internal structure. We describe the Router and Worker layers below.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     要在跨信道保持连续交互的同时实现跨任务的高效并发，系统在组织底层 Session 时面临**连续性与吞吐量**之间的根本权衡。
 
@@ -31,17 +31,17 @@
 
     反过来，为每个事件打开新的独立 Session 可以最大化并发吞吐，但在任务并非完全独立时，缺少全局上下文会使结果脱节；多个 Session 各自独立回复用户也会造成混乱。
 
-    为平衡连续与吞吐，可以把「维护全局连续」与「高并发执行」拆到两层：持久的 **Router（路由）层** 负责人机交互与全局协调（2.1 节）；**Worker（工人）层** 在隔离上下文中并发执行具体任务（2.2 节）。
+    为平衡连续与吞吐，可以把“维护全局连续”与“高并发执行”拆到两层：持久的 **Router（路由）层** 负责人机交互与全局协调（2.1 节）；**Worker（工人）层** 在隔离上下文中并发执行具体任务（2.2 节）。
 
     采用双层架构后，底层系统接管上下文管理与并发执行；Session 对用户不再显眼，用户始终在与同一个 Super-agent 交互。让用户手动管理 Session，很大程度上是底层 LLM API 遗留的习惯——Session 应是系统实现细节，而非用户的认知负担。
 
     现有设计中，Session 同时承担技术上下文管理与面向用户的项目管理；一旦产品体验与底层 Session 解耦，面向用户的项目管理不再被 Session 束缚，暴露怎样的交互与任务管理体验成为独立的产品问题（后文再论）。
 
-    此处的「两层」是**职责的逻辑划分**；每一层不必实现为单个 Session，内部可以有自己的结构。下面分别说明 Router 与 Worker。
+    此处的“两层”是**职责的逻辑划分**；每一层不必实现为单个 Session，内部可以有自己的结构。下面分别说明 Router 与 Worker。
 
 ### 2.1 The Router Layer
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     The Router layer is a persistent global routing layer that handles human interaction from every entry point. Information and decisions spanning tasks are brought together here, making it the global sequence point, coordination point, and memory. To keep this global node from becoming a performance bottleneck, the Router layer is designed not to execute specific tasks itself. It only handles human interaction and task assignment; it may not even have a Bash tool.
 
@@ -56,7 +56,7 @@
 
     If the scale grows further and a single session genuinely becomes insufficient, the Router layer could use a multilayer filtering structure or be horizontally partitioned—sharded—across multiple sessions. At that point, its internal design is fundamentally a trade-off between continuity and throughput. Finer-grained partitioning increases concurrent throughput in the Router layer but reduces continuity of memory and context across shards. Until the global memory problem is solved, this trade-off will remain.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     Router 层是持久的全局路由层，承接各入口的人机交互；跨任务的信息与决策在此汇聚，成为全局序点、协调点与记忆。为避免该全局节点成为性能瓶颈，Router 层**被设计为不亲自执行具体任务**，只负责人机交互与任务分派，甚至可以没有 Bash 工具。
 
@@ -73,7 +73,7 @@
 
 ### 2.2 The Worker Layer
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     The Worker layer consists of sessions responsible for execution. Each Worker is isolated from the others in terms of context and has a full set of execution tools, allowing it to focus on one task within its own context. Since Worker Sessions directly determine task outcomes and code quality, they usually need the most capable model available.
 
@@ -83,7 +83,7 @@
 
     Like the Router layer, each Worker Session need not be limited internally to a single session. When executing a complex individual task, a Worker can create Subagents or itself be an Agent Team. These details remain transparent to the Router layer above it. This structure applies both to collaborative coding—where independent issue reproductions, Pull Request reviews, and feature development can proceed without blocking one another—and to personal assistants. Although a personal assistant's interface usually presents a single-session chat page, a user may discuss several topics in the same conversation. The single chat page maintains continuity of interaction, while the system underneath can assign a separate Worker to each topic to advance tasks and draft replies in parallel.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     Worker 层由负责执行的 Session 组成。各 Worker 上下文隔离，并配备完整执行工具集，可在自有上下文中专注一项任务。Worker 直接决定任务结果与代码质量，通常需要最强模型。
 

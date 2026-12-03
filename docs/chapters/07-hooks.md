@@ -44,7 +44,7 @@ matches_matcher(None, "Bash", "codex") # True：match-all 哨兵
 
 - `exitCode == 0` 且 stdout 以 `{` 开头：尝试解析 JSON，失败则把 stdout 原样当文本（干净退出的解析错误是宽容的，不阻断）；
 - `exitCode == 2`（`BLOCKING_EXIT_CODE`）：**block**；reason 取 stderr（**stderr 为空则不设 reason 字段**，上游 `codec.ts` 只在非空时设置）；
-- 其他非零码：**不产生 decision**（落 pass），output 仅携带 `exitCode/stderr/stdout`（上游 `codec.ts`）；"spawn 失败"的 `exitCode == None` 同样无 decision；
+- 其他非零码：**不产生 decision**（落 pass），output 仅携带 `exitCode/stderr/stdout`（上游 `codec.ts`）；“spawn 失败”的 `exitCode == None` 同样无 decision；
 - JSON 顶层只有 `approve` / `block` 两种决策有效，越界值忽略；
 - 事件域（`hookSpecificOutput`）里的 `permissionDecision: allow|deny|ask` **覆盖**顶层决策（这是 PreToolUse 钩子表达 `ask` 的唯一途径）；`hookEventName` 与期望事件不符时，整个事件域丢弃（保留判别符，丢决策字段）；
 - `updatedInput` 解析但不执行——拦截决策由调用方决定是否采纳。

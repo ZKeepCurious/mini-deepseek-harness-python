@@ -8,7 +8,7 @@
 
 `policy.ts` 提供无状态的 `Policy` 快照：`gate` 决定 Eval 候选是否 admissible；`revalidate` 在 Policy 变更后判断已结束 Ticket 能否被 `wake`；`admitsInferred` 控制主 Session 能否 inferred accept。Settings 保存新版本后走 [第 6 章 Policy 变更](lifecycle/06-policy-changed.md) 进 Engine。
 
-`setup.ts` 与 `app/setup.ts` 收集「未配置完成」类问题；Passes 在 `configured()` 为 false 时不 pump，避免半成品环境狂刷 Eval。
+`setup.ts` 与 `app/setup.ts` 收集“未配置完成”类问题；Passes 在 `configured()` 为 false 时不 pump，避免半成品环境狂刷 Eval。
 
 Python：`superagent.infra.policy.SimplePolicy` 仅覆盖测试所需 gate；无 Cordis restart 语义。
 

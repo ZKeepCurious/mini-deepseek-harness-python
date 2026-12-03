@@ -1,6 +1,6 @@
 # 侧路径：路由、订阅与 hand-back
 
-<p class="lead">生命周期 1–7 章描述「一条 Trigger 从进来到 Outbox 结果」的主链。主 Session 路由、worker hand-back、人控票与 Thread 订阅改的是 <strong>同一张 Trigger 下一步进 Eval 还是进 worker</strong>。读完第 7 章后读本篇，把域里其余高频写路径补齐。</p>
+<p class="lead">生命周期 1–7 章描述“一条 Trigger 从进来到 Outbox 结果”的主链。主 Session 路由、worker hand-back、人控票与 Thread 订阅改的是 <strong>同一张 Trigger 下一步进 Eval 还是进 worker</strong>。读完第 7 章后读本篇，把域里其余高频写路径补齐。</p>
 
 ## 在走读中的位置
 
@@ -22,9 +22,9 @@
 **动机**：Eval 已 accept 某批 Trigger，或 Thread 上仍有 open Ticket 时，主 Session 不必再开新票，而是把**新到达或批内另一条** Trigger 交给该 Ticket 的 worker 处理。
 
 1. 主 Session 调用 `attach(ticketId, triggerId, note?)`（工具侧常为 `orchestrator_route` 的一项 `attach`）。
-2. **Tickets** 校验：Ticket 须 live（或符合 processing 未暂停时的 ended **resume** 规则）；Trigger 须已存且未被「不可路由」状态阻塞（例如已在该 Thread hand-back 排队 Eval 的 Trigger 再 attach 会 `UserError handedBackHere`）。
+2. **Tickets** 校验：Ticket 须 live（或符合 processing 未暂停时的 ended **resume** 规则）；Trigger 须已存且未被“不可路由”状态阻塞（例如已在该 Thread hand-back 排队 Eval 的 Trigger 再 attach 会 `UserError handedBackHere`）。
 3. 更新 **disposition.fanout**：记录该 Trigger 被路由到哪些 Ticket；可能生成新的 **Input**（带可选 routing note），Executor 在下次 delivery 看到。
-4. **结束**仍持有该 Trigger 的 **Evaluation**（批内其余 Trigger 可能触发 reassess 或新批——见 `test_outcomes_attach` 中「attach 结束 batch eval」）。
+4. **结束**仍持有该 Trigger 的 **Evaluation**（批内其余 Trigger 可能触发 reassess 或新批——见 `test_outcomes_attach` 中“attach 结束 batch eval”）。
 5. 若 Ticket 曾 **ended** 且 Mandate 仍 `revalidate` 通过，**人的** attach 可 **wake** 新 Assignment（bot attach 不复活 ended 票，见 `test_reviews_routing_reads`）。
 
 **与 Intake 的分叉**：Intake 在 `receive` 时若 `followupOwners` 非空，Trigger **不进 Eval**，只 fan-out Input。attach 是主 Session **显式**把 Eval 或游离 Trigger 绑到指定 Ticket，并常 **终止**当前 Eval，避免同一 Trigger 上并行两个决策。
@@ -57,7 +57,7 @@
 | 边界 | 结果 |
 |------|------|
 | 人消息已直接进 Eval、非本 Ticket 决定 | `handback` → false |
-| context-only Thread 上的消息 | 通常不能 hand-back（Ticket 未「决定」） |
+| context-only Thread 上的消息 | 通常不能 hand-back（Ticket 未“决定”） |
 | hand-back 后 | 同 Ticket 不可再 attach 同 Trigger（`handedBackHere`） |
 
 **测试**：`test_handback.py`；旁路 core-engine handback 描述。

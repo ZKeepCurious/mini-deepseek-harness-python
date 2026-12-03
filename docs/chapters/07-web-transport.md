@@ -36,10 +36,10 @@ flowchart LR
  Mux --> Core
 ```
 
-!!! tip "Wire 约定"
+!!! tip “Wire 约定”
  本章按实现顺序讲 web 传输层。端点、帧形状与错误码以 [`interface-wire.md`](../interface-wire.md) 为准（当前 unary 101 条，列表见 `miniharness/web/api.py` 的 `WebApi.ROUTES`）。改 wire 时先改实现与该文件，再同步本章叙述。
 
-> 对应 dsh 真实源码：`packages/client/connection`（两信封 RPC + HTTP 载体）+ `packages/api/gateway`（`stream-protocol.ts` + `stream-server.ts`：WS `/api/remote.mux` + `$events` 注册表）+ `packages/api/session-controller`（Typert Remote `session/*`）+ `packages/api/remotes`（Remote 事件瀑布 + `$events/result`）+ `packages/host/frontend-static`（SPA 静态载体）。上游把 web 面收拢为「typert 一元 RPC + 单 WebSocket mux」，mini 跟随这一形态。前端（`packages/bundle/web-app` + `packages/client`）mini 以独立 React 工程 `webui/` 承载产品面、vanilla SPA 作教学参照（§7.5.4）。
+> 对应 dsh 真实源码：`packages/client/connection`（两信封 RPC + HTTP 载体）+ `packages/api/gateway`（`stream-protocol.ts` + `stream-server.ts`：WS `/api/remote.mux` + `$events` 注册表）+ `packages/api/session-controller`（Typert Remote `session/*`）+ `packages/api/remotes`（Remote 事件瀑布 + `$events/result`）+ `packages/host/frontend-static`（SPA 静态载体）。上游把 web 面收拢为“typert 一元 RPC + 单 WebSocket mux”，mini 跟随这一形态。前端（`packages/bundle/web-app` + `packages/client`）mini 以独立 React 工程 `webui/` 承载产品面、vanilla SPA 作教学参照（§7.5.4）。
 >
 > 分层：`web/stream_protocol.py`（§7.5.1）→ `web/api.py`（§7.5.2）→ `web/uplink.py` + `web/mux.py` + `web/events.py` + `web/streams.py`（§7.5.3）→ `web/server.py` + `web/attachments.py` + `web/downloads.py` + `web/launcher.py`（§7.5.4）→ `web/approvals.py` + `web/frontend.py` + `web/static/`（§7.5.4）。
 
@@ -55,7 +55,7 @@ flowchart LR
 流式调用不走 SSE 专属宿主流，而是 WebSocket `/api/remote.mux` 上的一套**Remote 流帧协议**（`stream_protocol.py`，同 `stream-protocol.ts`）：
 
 - 客户端 → 服务端：`open`（恰 `{streamId, endpoint, payload}`）、`item`（`{type, streamId}` 或加 `value`）、`end`（恰 `{streamId}`）、`cancel`（恰 `{streamId}`）。每型字段集合**精确匹配**（同 `exactKeys`），多一个键即拒并关 WS 1008——不投影丢弃未知键。
-- 服务端 → 客户端：`item`（`{type:'item', streamId, value}`，**value 恒在**——null 是合法 wire 值，`JSON.stringify` 会丢 undefined，故 mini 显式补 null）、`error`（`{type:'error', streamId, error:{code, message, details}}`，**error 帧即终态、不再补 end**）、`end`（`{type:'end', streamId}`，纯终态帧；上游把 `{ok, error?}` 形状收敛为「独立 error 帧 + 纯 end」，失败路径不发 end）。
+- 服务端 → 客户端：`item`（`{type:'item', streamId, value}`，**value 恒在**——null 是合法 wire 值，`JSON.stringify` 会丢 undefined，故 mini 显式补 null）、`error`（`{type:'error', streamId, error:{code, message, details}}`，**error 帧即终态、不再补 end**）、`end`（`{type:'end', streamId}`，纯终态帧；上游把 `{ok, error?}` 形状收敛为“独立 error 帧 + 纯 end”，失败路径不发 end）。
 - 网关内部端点 `$events`（宿主→客户端事件线）与 `$events/result`（客户端→宿主把事件传回宿主）——`open_stream("$events")` 一旦打开即返回 `ready`，宿主 `api-session/*` 事件线逐帧转发；`$events/result` 是 unary 结算帧（`parse_remote_event_result_payload`），供 waterfall 审批等异步通道回投结果。
 
 信封构造器（`client_request`/`server_response`/`rpc_result_ok/error`/`rpc_error`）同上游 `packages/client/connection`；传输层兜底错误投影 `transport_error` → `{code:'gateway/cancelled'}`（abort 语义）或 `{code:'gateway/internal'}`。互操作锚点：`tests/test_web_stream_protocol.py` 逐项断言 open/cancel/item/error/end 全形、多余键被拒与 `$events/result` payload 判定（含**无损 JSON 判定**）。

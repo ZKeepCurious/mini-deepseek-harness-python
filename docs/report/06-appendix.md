@@ -70,12 +70,12 @@
 
 6. **session id 复用语义**：复用同一 harness + 同一 `session_id` 会**保留该会话的 Bash 进程**（工作目录、已导出的变量、shell 函数）。独立任务用新 id；只有需要延续同一段持久化会话才复用。
 
-!!! warning "安全边界"
+!!! warning “安全边界”
  内置组合（`sdk-runtime/.../cordis.yml`）不含 permission 层——bash 与编辑器可改任何路径，且上下文压缩关闭。行为等价于 `danger-full-access`（**学习归纳**：该名仅见于上游 `app-boot.spec.ts` 的 `.env` 拒绝名单 `DSH_PERMISSION_MODE=danger-full-access`，非正式组合名）。只应在可丢弃的 checkout 或容器内运行。仓库内置示例：`python examples/jsonrpc-agent/minimal.py --workspace <dir> --session-root <dir> --session-id example-001 "task"`。
 
 ## 10. 添加插件与贡献
 
-所有扩展都走"在旁边挂插件"，不改核心。两条路径：**入门路径**是往 preset 里挂一个最小插件（5 分钟验证）；**正式贡献**是按仓库清单新增一个 workspace 包（含门禁、测试、文档约定）。
+所有扩展都走“在旁边挂插件”，不改核心。两条路径：**入门路径**是往 preset 里挂一个最小插件（5 分钟验证）；**正式贡献**是按仓库清单新增一个 workspace 包（含门禁、测试、文档约定）。
 
 ### 10.1 最小工具插件（入门路径）
 
@@ -126,7 +126,7 @@ export function apply(ctx: Context) {
 
 把插件安装进 profile 用 `dsh plugin --profile <name> add <spec>`（转发给 pnpm，profile 缺失时先初始化；相对路径 spec 锚定到调用目录，因此从插件 checkout 里执行 `add .` 装的就是该 checkout）。若是带 `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` 声明的组合包，安装后会自动加入 `dsh.profile.bundles` 层栈。
 
-!!! success "验收"
+!!! success “验收”
  `pnpm dsh --profile <name> --dump-config` 能看到该行（注释标注来源文件与 overlay）；跑一次任务观察工具被调用；对行为变化按 `docs/testing.md` 补测试。
 
 ### 10.3 正式贡献：新增 workspace 包
@@ -135,7 +135,7 @@ export function apply(ctx: Context) {
 
 1. **建包**：`packages/<group>/<pkg>/` 下四个文件——`package.json`（拷贝 `packages/core/tools`，改 name/description/deps）、`tsconfig.json`（extends `../../../tsconfig.base.json`，rootDir src，references 含 `vendor/cosmokit` + `vendor/cordis`（用 Config 时加 `schemastery`）+ 每个 dsh 依赖）、`src/index.ts`（service 默认导出或 `name/inject/apply/Config` 插件）、`README.md`（含 gated Model Experience 段 + Known Limitations 段）。
 2. **注册进根配置**：新包组加 `tsconfig.base.json` 的 `@deepseek-ai/dsh-*` wildcard；Host/Client 包分别加 `tsconfig.host.json` / `tsconfig.client.json` 的 `references`（一个包只属于一个 aggregate）；有额外 entrypoint 才动 `knip.json`。workspaces、publint、tsdown、oxlint、constraints 全部由 glob 自动覆盖，不用改。
-3. **决定拓扑**：可替换能力按 Service Definition / Provider / Consumer 拆包（shell 三人组是模板）；单一用途插件一个包。命名用稳定职责，role 后缀有词典（Controller/Store/Registry/Policy/Provider/Backend/…），`local` 仅在"约定包含同宿主执行"时用。
+3. **决定拓扑**：可替换能力按 Service Definition / Provider / Consumer 拆包（shell 三人组是模板）；单一用途插件一个包。命名用稳定职责，role 后缀有词典（Controller/Store/Registry/Policy/Provider/Backend/…），`local` 仅在“约定包含同宿主执行”时用。
 4. **写 README**：包自身 API/事件/扩展点在前，最后以固定四段收尾：`## Model Experience` → `### Request context and condition`（What the model sees / Token effect / KV Cache effect）→ `## Known Limitations and Deferred Work`。
 5. **验证**：
 
@@ -148,7 +148,7 @@ export function apply(ctx: Context) {
 
  再按 `docs/testing.md` 补行为测试与快照；非平凡变更**必须同 PR 附 Agent Note**。
 
-!!! success "其它插件形态参考"
+!!! success “其它插件形态参考”
  `docs/cookbook/extension-cookbook.md` 有完整 feature → mechanism 映射：hook 插件（`ctx.on('tools/pre-execute', ...)` 返回 typed decision 的瀑布）、UI 插件（监听 `session/event` + `agent.followup`）、外部协议驱动（把 wire peer 映射到 `ctx.agents`）、LLM 适配器（`LlmAdapter` 子类 + `ctx.llm.registerAdapter(['my-provider'], ...)`）。
 
 ## 11. 其他常用 HOWTO

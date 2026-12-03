@@ -15,7 +15,7 @@
 1. **`llm.py`** —— 统一流协议 `StreamChunk` + 适配器接口 `LlmAdapter` + DeepSeek 的 Messages SSE 适配器（经 `httpx` 异步传输，不装厂商 SDK）；
 2. **`loop.py`** —— turn/step 状态机：输入排队、pre-step 拒绝、工具结果回灌后续步、turn 括号闭合。
 
-用内置的 `FakeLlmAdapter` 不需要 API key 就能跑通"文本 + 工具调用"的完整回合，测试和 demo 都靠它。
+用内置的 `FakeLlmAdapter` 不需要 API key 就能跑通“文本 + 工具调用”的完整回合，测试和 demo 都靠它。
 
 章内 **`llm.py` / `loop.py`** 是教学简称，仓库路径如下：
 
@@ -26,14 +26,14 @@
 | 常驻循环驱动 | `miniharness/core/agent_loop/resident_loop.py` |
 | 并行 tool 调度 | `miniharness/core/agent_loop/tool_calls.py` |
 
-## 4.2 概念：turn、step 与"落日志"
+## 4.2 概念：turn、step 与“落日志”
 
 先厘清两个词：
 
 - **step** = 一次模型请求，加上它要求调用的工具。模型如果调了工具，把结果回灌后再问一次，就是下一个 step；
 - **turn** = 零个或多个 step。它是一次对话回合的完整括号：在认领第一条输入**之前**打开，在没有任何未完成事项时关闭。
 
-时序图里用 `[durable]` 标注事件。**`[durable]` 的意思是"写入了会话日志"**——它是模型可见历史（第 1 章 `derive_messages`）的唯一来源。落日志不等于立刻落盘（磁盘写入由持久化订阅者异步完成，第 5 章），但一旦落日志，这条事实就进入了唯一数据源，崩溃恢复时也还在。本章只关心"什么时候落日志"，不关心"什么时候落盘"。
+时序图里用 `[durable]` 标注事件。**`[durable]` 的意思是“写入了会话日志”**——它是模型可见历史（第 1 章 `derive_messages`）的唯一来源。落日志不等于立刻落盘（磁盘写入由持久化订阅者异步完成，第 5 章），但一旦落日志，这条事实就进入了唯一数据源，崩溃恢复时也还在。本章只关心“什么时候落日志”，不关心“什么时候落盘”。
 
 ```mermaid
 sequenceDiagram
@@ -66,11 +66,11 @@ sequenceDiagram
 
 三个要点：
 
-1. **turn 在认领输入之前打开。** 所以哪怕 pre-step 拒绝了这次输入，日志里也会留下 `turn/start + turn/end` 一对——"发生过一次尝试"本身是要审计的事实，即使它什么都没做。
-2. **工具结果回灌后会自动续步。** 同一个 turn 里可能发生多次模型请求，这是 agent 循环和普通一次性聊天 API 的根本差别：聊天 API 一次请求一次回答，agent 循环要一直转到"无事可做"。
-3. **模型可见 ⟺ 已记录。** `user/message` 在 pre-step 通过后才落日志；模型永远看不到没进日志的输入。第 1 章的这条约束，在循环这一层靠"先决策、后落日志"的次序来维持。
+1. **turn 在认领输入之前打开。** 所以哪怕 pre-step 拒绝了这次输入，日志里也会留下 `turn/start + turn/end` 一对——“发生过一次尝试”本身是要审计的事实，即使它什么都没做。
+2. **工具结果回灌后会自动续步。** 同一个 turn 里可能发生多次模型请求，这是 agent 循环和普通一次性聊天 API 的根本差别：聊天 API 一次请求一次回答，agent 循环要一直转到“无事可做”。
+3. **模型可见 ⟺ 已记录。** `user/message` 在 pre-step 通过后才落日志；模型永远看不到没进日志的输入。第 1 章的这条约束，在循环这一层靠“先决策、后落日志”的次序来维持。
 
-另外，`step/end` 与 `turn/end` 都写在 `finally` 里：哪怕中途抛错，括号也一定会闭合。这是第 1 章"括号平衡"基座在循环这一层的落实。
+另外，`step/end` 与 `turn/end` 都写在 `finally` 里：哪怕中途抛错，括号也一定会闭合。这是第 1 章“括号平衡”基座在循环这一层的落实。
 
 ## 4.3 实现：`llm.py`
 
@@ -121,7 +121,7 @@ class LlmAdapter:
         raise NotImplementedError
 ```
 
-错误处理的自然写法是"哪个 SDK 抛什么就 catch 什么"，可每个厂商的报错对象都不一样。dsh 把授权失败、HTTP 错误、上下文溢出都收敛成同一个 `LlmFailure(code, message)`，再附带几个恢复决策需要的事实字段（HTTP 状态、`Retry-After`、供应商请求 id）。循环捕获的永远只有这一个异常类型。
+错误处理的自然写法是“哪个 SDK 抛什么就 catch 什么”，可每个厂商的报错对象都不一样。dsh 把授权失败、HTTP 错误、上下文溢出都收敛成同一个 `LlmFailure(code, message)`，再附带几个恢复决策需要的事实字段（HTTP 状态、`Retry-After`、供应商请求 id）。循环捕获的永远只有这一个异常类型。
 
 错误码是闭集，`AUTH`、`RATE_LIMIT`、`CONTEXT_WINDOW_EXCEEDED`、`EMPTY_RESPONSE` 等各有含义。其中 `EMPTY_RESPONSE`（模型返回了空响应）按规范错误处理，默认允许重试——§4.9 会用到。
 
@@ -156,7 +156,7 @@ class FakeLlmAdapter(LlmAdapter):
             yield StreamChunk("finish", reason={"kind": "stop"})
 ```
 
-行为很简单：第一次调用返回一次工具调用，之后返回最终文本。这样就能驱动"模型调工具 → 拿到结果 → 再回答"的完整回合，全程不需要真实模型。注意工具调用块里的 `arguments` 是 **JSON 字符串**而不是对象——模型侧协议里工具参数就是字符串，和上游 `ContentBlock` 一致。
+行为很简单：第一次调用返回一次工具调用，之后返回最终文本。这样就能驱动“模型调工具 → 拿到结果 → 再回答”的完整回合，全程不需要真实模型。注意工具调用块里的 `arguments` 是 **JSON 字符串**而不是对象——模型侧协议里工具参数就是字符串，和上游 `ContentBlock` 一致。
 
 ### 4. DeepSeekAdapter —— Messages 协议上的流式
 
@@ -202,8 +202,8 @@ async def stream(self, messages, tools, signal=None,
 - **凭据只存引用。** `base_url`、`api_key` 从环境变量或构造参数来，代码里不写死明文。凭据的完整解析在第 6 章。
 - **错误在源头分类。** `_http_error_code` 按上游 `adapter.ts` 的映射：401/403 → `AUTH`、quota 措辞 → `QUOTA`、429 → `RATE_LIMIT`、400 上下文超限 → `CONTEXT_WINDOW_EXCEEDED`、400/413 → `INVALID_REQUEST`、≥500 → `SERVER`、其余状态 → `HTTP_<status>`。调用方拿到的永远是分类好的码，不用自己去猜 HTTP 状态。
 
-!!! note "为什么传输层用 httpx"
-    `urllib` 的阻塞读无法被真正取消，只能靠固定超时兜底；上游要求"读间隙超时可取消"（per-read watchdog）。`httpx` 是原生 asyncio 传输：取消信号一置位就关闭连接，读间隙超时按 300s 计，测试还能用 `httpx.MockTransport` 注入假响应而不用打真实网络。这就是本手册"成熟开源库优先"的取舍——有维护良好的异步 HTTP 库时，不手写传输层。
+!!! note “为什么传输层用 httpx”
+    `urllib` 的阻塞读无法被真正取消，只能靠固定超时兜底；上游要求“读间隙超时可取消”（per-read watchdog）。`httpx` 是原生 asyncio 传输：取消信号一置位就关闭连接，读间隙超时按 300s 计，测试还能用 `httpx.MockTransport` 注入假响应而不用打真实网络。这就是本手册“成熟开源库优先”的取舍——有维护良好的异步 HTTP 库时，不手写传输层。
 
 ## 4.4 实现：`loop.py`
 
@@ -271,7 +271,7 @@ class AgentLoop:
                 self._close_turn()
 ```
 
-循环条件是"还有排队输入，或还有工具回灌待续步"。`max_steps` 是死循环守卫：模型如果一直调工具不收敛，会在上限处报错而不是挂死。上游 `AgentLoop` 没有硬性 step 上限，这个守卫是 mini 补的安全网：默认 `DEFAULT_MAX_STEPS = 50`，可用构造参数或环境变量 `MINIHARNESS_MAX_STEPS` 覆盖。
+循环条件是“还有排队输入，或还有工具回灌待续步”。`max_steps` 是死循环守卫：模型如果一直调工具不收敛，会在上限处报错而不是挂死。上游 `AgentLoop` 没有硬性 step 上限，这个守卫是 mini 补的安全网：默认 `DEFAULT_MAX_STEPS = 50`，可用构造参数或环境变量 `MINIHARNESS_MAX_STEPS` 覆盖。
 
 ### 4. 一个 step
 
@@ -316,7 +316,7 @@ class AgentLoop:
 四个要点：
 
 - **pre-step 拒绝**：waterfall 返回 `{"kind": "reject"}` 时不落 `step/start`，turn 直接闭合——这就是零 step turn（4.2 要点 1）。
-- **历史永远现算**：`derive_messages(日志)` + system prompt，从不另存一份。第 1 章那句"模型可见 ⟺ 已记录"就落在这里。
+- **历史永远现算**：`derive_messages(日志)` + system prompt，从不另存一份。第 1 章那句“模型可见 ⟺ 已记录”就落在这里。
 - **工具参数是分片到达的**：`tool-call-delta` 一批批送来 `name` 和 `argumentsDelta`，循环按 id 攒齐后才组装成完整调用。所以日志里存的是完整参数，不是碎片。
 - **`_continue = bool(tool_calls)`**：有工具调用就在同 turn 内续一步。第二次请求时，历史里已经多了上一轮的 `tool/result`。
 
@@ -340,7 +340,7 @@ class AgentLoop:
             "isError": result.is_error, "error": result.error, "surfaceOp": "append"})
 ```
 
-`tool/call` 在**执行之前**落日志（所以即使执行崩了，"模型调用过这个工具"也留了痕），`tool/result` 是唯一模型面向的结果——和第 3 章管线无缝对接。注意"未知工具"也被规范化成 `ToolResult(is_error=True)`：模型收到一条错误消息，自己决定下一步，而不是让整个回合崩掉。
+`tool/call` 在**执行之前**落日志（所以即使执行崩了，“模型调用过这个工具”也留了痕），`tool/result` 是唯一模型面向的结果——和第 3 章管线无缝对接。注意“未知工具”也被规范化成 `ToolResult(is_error=True)`：模型收到一条错误消息，自己决定下一步，而不是让整个回合崩掉。
 
 ## 4.5 验收：硬性规定 + 测试
 
@@ -397,7 +397,7 @@ print([e["type"] for e in session.events])
 | 单队列 `deque` | 双队列 inbox（next-turn / next-step），支持编辑、取消、唤醒语义（`core/agent_loop/inbox.py`） |
 | 简单 `_run_tool` | 第 3 章的完整管线 + 第 12 章的并行调度 |
 
-下面这些真实扩展点，教学版没有实现。对照时不要问"上游为什么多这些"，它们是刻意省略的：
+下面这些真实扩展点，教学版没有实现。对照时不要问“上游为什么多这些”，它们是刻意省略的：
 
 | 上游事件/扩展点 | 用途 | mini 对应 |
 |---|---|---|
@@ -453,7 +453,7 @@ sequenceDiagram
 
 上下文溢出降级：`CONTEXT_WINDOW_EXCEEDED` 不在默认白名单，所以重试规划器不接管、委派下游。装配方在 `apply_retry_planner` 之后调用 `install_compaction(ctx)`（幂等）：压缩引擎监听 `agent/request-error`，对该码强制减容，且**仅当** surface 的 `replaceGeneration` 前进（检查点真的写入磁盘）才返回 `{kind:'retry'}`；计数上限 `maxOverflowRetries`，成功响应或回合结束时复位。既没压缩也没人接管，回合以 `turn/end {kind:'error'}` 终局。
 
-可选的 tool-result 裁剪：与压缩互补的还有一个不送模型的服务 `ToolResultPruner`（注册为 `ctx.toolResultPruner`，经 `install_tool_result_pruner(ctx)` 装配）。它按预算（默认 `{thresholdChars 8192, headChars 4096, tailChars 1024}`，按 Unicode 码点计价）把超预算的 `tool/result` 节点原地裁剪为"保留 head + 固定标记 `[... tool result middle pruned ...]` + 保留 tail"，并补一条 log-only 的 `compaction/prune` 计价事件和一条带 replace 的 `tool/result` 替换事件。真正触发它的是压缩引擎：在摘要压缩**之前**先裁剪，若已降到阈值以下就不必再走模型摘要。装配顺序为 `apply_retry_planner` → `install_compaction` → `install_tool_result_pruner`。
+可选的 tool-result 裁剪：与压缩互补的还有一个不送模型的服务 `ToolResultPruner`（注册为 `ctx.toolResultPruner`，经 `install_tool_result_pruner(ctx)` 装配）。它按预算（默认 `{thresholdChars 8192, headChars 4096, tailChars 1024}`，按 Unicode 码点计价）把超预算的 `tool/result` 节点原地裁剪为“保留 head + 固定标记 `[... tool result middle pruned ...]` + 保留 tail”，并补一条 log-only 的 `compaction/prune` 计价事件和一条带 replace 的 `tool/result` 替换事件。真正触发它的是压缩引擎：在摘要压缩**之前**先裁剪，若已降到阈值以下就不必再走模型摘要。装配顺序为 `apply_retry_planner` → `install_compaction` → `install_tool_result_pruner`。
 
 验证：`python -m unittest tests.test_retry -v`（策略解析、退避边界、`Retry-After` 解析、全部分支、lifetime 信号与竞速等待、插件 teardown、loop 集成）；压缩与溢出见 `tests/test_compaction.py`。
 
@@ -461,7 +461,7 @@ sequenceDiagram
 
 文本回合走 §4.3 的适配器；带图的回合多一层**图像输入请求路由**。mini 对应 `miniharness/llm/deepseek_files/`（上游 `v0.1.6-alpha.1` 的 `common/*`），对照 `docs/architecture.md` 映射表。
 
-路由目标（`ImageRequestTarget`，request-image v6）：先算"这张图以什么规格请求"——按像素预算（detail 网格 + 4096 单边封顶），再和文本 token 一起交给定价器（`request-pricing.py`），得出请求成本。这是"请求前先知道要付多少"，不是请求后记账。
+路由目标（`ImageRequestTarget`，request-image v6）：先算“这张图以什么规格请求”——按像素预算（detail 网格 + 4096 单边封顶），再和文本 token 一起交给定价器（`request-pricing.py`），得出请求成本。这是“请求前先知道要付多少”，不是请求后记账。
 
 文件管线（`files_api.py` + `upload_index.py` + `file_store.py`）：
 
@@ -482,4 +482,4 @@ sequenceDiagram
 
 ## 4.10 收尾
 
-这一章把前几章的部件接成了一个能跑的回合：模型在循环里被反复请求，工具结果回灌后再请求，直到无事可做才关掉 turn。最该记住的是 turn 与 step 的分层——turn 是一轮对话的括号，step 是括号里每一次"请求 + 工具"。下一章处理三个还没解决的问题：日志怎么写进磁盘、崩溃之后怎么恢复、整个系统怎么组合启动。
+这一章把前几章的部件接成了一个能跑的回合：模型在循环里被反复请求，工具结果回灌后再请求，直到无事可做才关掉 turn。最该记住的是 turn 与 step 的分层——turn 是一轮对话的括号，step 是括号里每一次“请求 + 工具”。下一章处理三个还没解决的问题：日志怎么写进磁盘、崩溃之后怎么恢复、整个系统怎么组合启动。

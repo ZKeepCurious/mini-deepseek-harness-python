@@ -1,6 +1,6 @@
 # 运行容器：边界与组合根
 
-<p class="lead">旁路原型在 DeepSeek Harness（DSH）之上多了一层「编排域」：外部事件变成 Trigger，经 Engine 决策后驱动 worker Session 与 Source 回写。读七条生命周期章节之前，先弄清哪些代码属于这一层、Runtime 如何把持久化与异步挂到 Engine 上。</p>
+<p class="lead">旁路原型在 DeepSeek Harness（DSH）之上多了一层“编排域”：外部事件变成 Trigger，经 Engine 决策后驱动 worker Session 与 Source 回写。读七条生命周期章节之前，先弄清哪些代码属于这一层、Runtime 如何把持久化与异步挂到 Engine 上。</p>
 
 ## 两层运行时
 

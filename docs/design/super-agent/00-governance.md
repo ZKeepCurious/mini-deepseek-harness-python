@@ -4,7 +4,7 @@
 
 本目录全部 `SA-*` 原则与解读 **对 mini 无约束力**。仅当某原则写入 [adopted.md](adopted.md)，并在工作区 `status/mini-harness/tasks.md` 或仓库根 `ROADMAP.md` 中链到该 ID 后，才在该立项范围内参与设计与验收。
 
-未在 adopted 中登记的内容，**不得**作为「mini 漏做 superagent 功能」的依据。
+未在 adopted 中登记的内容，**不得**作为“mini 漏做 superagent 功能”的依据。
 
 ## 原则编号
 

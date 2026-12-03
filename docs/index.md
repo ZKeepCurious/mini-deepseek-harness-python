@@ -89,7 +89,7 @@ python -m unittest discover -s tests -t .
 python -m miniharness.demo
 ```
 
-> 每章开头都有"先动手再读解释"的最小代码；读完一章就运行一次该章测试，用断言验证硬性规定。
+> 每章开头都有“先动手再读解释”的最小代码；读完一章就运行一次该章测试，用断言验证硬性规定。
 
 ## 设计参照（可选）
 
@@ -99,7 +99,7 @@ Super-agent 论文与 `dsh-superagent-prototype` 的设计抽象与译文见 **[
 
 - **[system-map.md](system-map.md)**：功能模块在整体架构中的位置（Fig S1～S6）与章节验收表。
 - **[guides/learning-paths.md](guides/learning-paths.md)**：走读对照 / 空白复现、按目标选章。
-- **报告**回答上游「是什么、为什么」；**章节**在共享内核上逐块走读或复现（实现章 vs 解读章见上表「体裁」列）。
+- **报告**回答上游“是什么、为什么”；**章节**在共享内核上逐块走读或复现（实现章 vs 解读章见上表“体裁”列）。
 - 上游包 ↔ mini 模块 ↔ **手册章号** ↔ 报告页：以 [architecture.md §2](architecture.md#sec-2) 映射表为行级单源；[report/index.md](report/index.md) 四维表作跳转索引。
 - 复现清单：[report/05-roadmap.md](report/05-roadmap.md) §7.3 与 01～05 章；Mini 分阶段路线见同页 Mini P0～P5。
 
@@ -107,8 +107,8 @@ Super-agent 论文与 `dsh-superagent-prototype` 的设计抽象与译文见 **[
 
 完成后你应当能：
 
-1. 用一句话讲清"模型可见 ⟺ 已记录"为什么是事件溯源的根本约束；
+1. 用一句话讲清“模型可见 ⟺ 已记录”为什么是事件溯源的根本约束；
 2. 手绘 turn/step 时序，解释 reject 分支为何留下持久化记录；
 3. 解释 waterfall 的 `next()` 短路语义，并说出四种派发模式各自适用场景；
 4. 解释能力扩展口三角色为什么缺一不可；
-5. 跑通一个"文本 + 一个工具 + 会话持久化 + 崩溃恢复"的端到端 demo（第 05 章验收）。
+5. 跑通一个“文本 + 一个工具 + 会话持久化 + 崩溃恢复”的端到端 demo（第 05 章验收）。

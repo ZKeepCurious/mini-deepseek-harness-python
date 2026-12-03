@@ -2,12 +2,12 @@
 
 <p class="lead">对应论文第 5–6 节：算力/状态/执行环境分离与 Watchdog 外环。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     系统解读见 [设计抽象 §6](design-abstract.md#sec-6-persistence)。本节保留原文与译文；部署见 [proto-006](proto-006-deployment.md)。
 
 ## 5–6. Persistence and Watchdog
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## 5. Separating Compute, State, and Environments
 
@@ -25,7 +25,7 @@
 
     If the environment itself is what is difficult to copy and synchronize, there is no need to move it to the cloud alongside the Agent Loop. The second layer of decoupling lets the Agent Loop run in the cloud while leaving state-heavy execution environments in place. A lightweight daemon on the device stores no session state and is responsible only for executing commands and returning results. In effect, the execution environment remains outside the cloud, and the agent reads context from it on demand.
 
-    This aligns with Anthropic's idea of "decoupling the brain from the hands": keeping the harness stateless, storing session logs outside it, and connecting to execution environments on demand through a unified interface. The difference lies in the setting. That article describes a managed service, mainly discussing sandboxes created on demand and resources inside customers' VPCs. Here, the first environments to connect are the personal machines people use every day, which may be online only intermittently and contain uncommitted changes and local credentials. This design therefore supports both BYOM—Bring Your Own Machine, connecting a user's everyday development machine or personal computer to a cloud agent—and cloud-hosted machines or compute environments created on demand.
+    This aligns with Anthropic's idea of “decoupling the brain from the hands”: keeping the harness stateless, storing session logs outside it, and connecting to execution environments on demand through a unified interface. The difference lies in the setting. That article describes a managed service, mainly discussing sandboxes created on demand and resources inside customers' VPCs. Here, the first environments to connect are the personal machines people use every day, which may be online only intermittently and contain uncommitted changes and local credentials. This design therefore supports both BYOM—Bring Your Own Machine, connecting a user's everyday development machine or personal computer to a cloud agent—and cloud-hosted machines or compute environments created on demand.
 
     An agent is consequently no longer limited to one machine. It can switch between execution devices, choosing an environment based on the task to execute commands and retrieve context. It can even support intermittently connected devices: after a user's personal device comes back online, the cloud agent can automatically trigger and complete tasks that need to run there.
 
@@ -39,9 +39,9 @@
 
     Because the Watchdog is itself an Agent Session with a full set of tools, maintainers can ask it about failures in natural language. They can also ask it to modify the main system's behavior while it is running, for example by adding or removing prompts or adjusting trigger rules.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
-    **第 5 节 分离计算、状态与环境** — 现有本地 agent 常在同一设备上绑定：推进 Agent Loop 的计算、需持久化的 Session 状态、以及代码库与本地工具链等执行环境。设备休眠或离线则 agent 停止，也无法访问其他设备上的环境。要使 Super-agent 持久可用并灵活连接不同真实工作环境，可借鉴**存算分离**，分两步解耦：先把推进 Loop 的计算与持久 Session 状态分离，使 agent 脱离单机生命周期、可在云端持续运行（5.1）；再解耦云端 Agent Loop 与「重状态」执行环境，环境留在原地、跨设备访问（5.2）。
+    **第 5 节 分离计算、状态与环境** — 现有本地 agent 常在同一设备上绑定：推进 Agent Loop 的计算、需持久化的 Session 状态、以及代码库与本地工具链等执行环境。设备休眠或离线则 agent 停止，也无法访问其他设备上的环境。要使 Super-agent 持久可用并灵活连接不同真实工作环境，可借鉴**存算分离**，分两步解耦：先把推进 Loop 的计算与持久 Session 状态分离，使 agent 脱离单机生命周期、可在云端持续运行（5.1）；再解耦云端 Agent Loop 与“重状态”执行环境，环境留在原地、跨设备访问（5.2）。
 
     **5.1 计算与状态分离** — 推进 Loop 的计算可无状态；需持久的是 Session 状态。第一层解耦把计算放在云端无状态弹性容器中，Session 等状态存入数据库。无状态容器可水平扩展、重启、替换；持久存储保留 Session 与任务连续，agent 不再绑死单台本地设备。
 
@@ -51,7 +51,7 @@
 
     若难复制同步的正是环境本身，则不必把环境随 Loop 一起上云。第二层解耦：Loop 在云端，重状态执行环境留在原地；设备上轻量 **daemon** 不存 Session 状态，只执行命令并返回结果。环境留在云外，agent 按需读取。
 
-    这与 Anthropic「脑手分离」思路一致： harness 无状态、日志外置、统一接口按需连执行环境；差异在于场景——该文偏托管服务与 VPC 沙箱；此处优先连接日常个人机器（可能间歇在线、含未提交改动与本地凭据），故支持 **BYOM（自带机器）** 与按需云主机。
+    这与 Anthropic“脑手分离”思路一致： harness 无状态、日志外置、统一接口按需连执行环境；差异在于场景——该文偏托管服务与 VPC 沙箱；此处优先连接日常个人机器（可能间歇在线、含未提交改动与本地凭据），故支持 **BYOM（自带机器）** 与按需云主机。
 
     agent 不再限于单机，可按任务切换执行设备；间歇在线设备恢复后，云端 agent 可自动触发须在该设备完成的任务。
 

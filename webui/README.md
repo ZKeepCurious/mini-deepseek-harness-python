@@ -17,14 +17,14 @@ todo 计数/状态、read 行窗口、write/edit diff、web 搜索/抓取、图�
 工作区文件树（`workspaceFiles/changes` 逐层实时刷新）与 text/markdown/code/image/PDF 预览、
 xterm 终端（多 tab、shell 选择、重命名/关闭、写与尺寸 ack、断连重连）、
 右侧栏 Console/Files/Terminal 三 tab 与 per-session 布局（宽度拖拽/键盘、收起、<768px 自动全屏、
-中央「侧栏」展开按钮）、设置对话框（常规页权限缺省预设与完全权限确认门、浏览器外观/排版/发送偏好、
+中央“侧栏”展开按钮）、设置对话框（常规页权限缺省预设与完全权限确认门、浏览器外观/排版/发送偏好、
 按值类型渲染的插件命名空间表单；写入带 revision 围栏、冲突后重读、`settings/document-updated` 自动刷新、
 密钥只显存在性）、账号面（状态栏账号菜单、登录/退出、平台登录 tab 归属、赠金到账通知、
 账号与余额设置分节：档案/充值余额/赠金余额/用量与充值链接；`account/watch` 投影流驱动）、
 对话终止提示（输出 token 上限 / 失败代码 / 登录失效中断）与帧级额度提示（仅实时追加触发，
 登录后给充值入口）、审批瀑布、计划芯片（窄视口 `/plan off`）与目标栏（`goals/get` + 暂停/恢复/编辑/清除）、计划审查（`user-questions/request` 收窄后批准 / 讨论修改）、通用提问卡（分页/单选/多选/自定义/跳过、timed 倒计时 / 慢慢回答 / hide 座 / 超时后 RPC 作答）与 `/goal` 命令结果卡、队列编辑/插话/删除与作业面板
 （rc.1 数据源：队列 = `session/control` 投影帧折叠出的 `inbox` 投影、作业 = `job/list` roster 流）、
-模型选择与设置「模型」分节（`session/modelCatalog` / `ModelSelect` / `llm/discoverModels` / 凭据掩码）、
+模型选择与设置“模型”分节（`session/modelCatalog` / `ModelSelect` / `llm/discoverModels` / 凭据掩码）、
 Agent 预设目录（`agentPresets/list|read`）、目录浏览新建会话（`directoryPicker/*`）、
 webhook 会话 notice 芯片、Open In…（catalog 非空时）、品牌槽（`BrandSlot`）。
 
@@ -100,7 +100,7 @@ webui/
 `openStream(endpoint, payload)` 返回 `StreamHandle`（同上游 `RemoteStreamHandle`）：
 `send(item)` 发一条上行项（先过 `json-value.ts` 的无损 JSON 校验，失败即本地抛错）、
 `endUplink()` 半关上行、`close()` 取消本流、`next()` 取下一帧下行。终态帧（`error`/`end`）
-或连接断开后 `send()` 抛错——对齐上游「终态即停 pump / 断连 `failAll` 终结全部流」。
+或连接断开后 `send()` 抛错——对齐上游“终态即停 pump / 断连 `failAll` 终结全部流”。
 
 每次 `open` 的 `streamId` 由客户端铸**非空字符串**（`crypto.randomUUID()`，无 crypto 时退化为
 时间戳+计数器）；上游 `stream-client.ts:120` 用 `randomUUID()`，数字 id 会被网关按协议违例关 WS 1008。

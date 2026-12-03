@@ -1,14 +1,14 @@
 # Super-agent 设计抽象
 
-<p class="lead">DeepSeek Harness 团队提出的 Super-agent，是把「常在线、多任务、少占人注意力」做成可运行的系统结构；下文从论文与公开 prototype 归纳设计抽象，供 mini 在<strong>显式采纳</strong>原则时对照，不构成 wire 对齐义务。</p>
+<p class="lead">DeepSeek Harness 团队提出的 Super-agent，是把“常在线、多任务、少占人注意力”做成可运行的系统结构；下文从论文与公开 prototype 归纳设计抽象，供 mini 在<strong>显式采纳</strong>原则时对照，不构成 wire 对齐义务。</p>
 
-材料来源：工程文《Exploring Super-agent Design》（[出处](sources.md)）、旁路仓库 `dsh-superagent-prototype`。公开 prototype 窄于论文（无 Watchdog、云算力分离等完整交付）；文中标注「prototype」处为学习归纳，权威行为仍以 A 线 `deepseek-harness/` 为准。
+材料来源：工程文《Exploring Super-agent Design》（[出处](sources.md)）、旁路仓库 `dsh-superagent-prototype`。公开 prototype 窄于论文（无 Watchdog、云算力分离等完整交付）；文中标注“prototype”处为学习归纳，权威行为仍以 A 线 `deepseek-harness/` 为准。
 
 ---
 
 ## 1. 单 Session 为何撑不住多任务 {#sec-1-motivation}
 
-编码类 agent 已经能把单条任务推得很远，但常见产品仍以一个 Session 为边界：并行开三五个会话时，人要自己记「哪条上下文在哪」。单任务上限主要看模型；**多任务上限主要看注意力**。外挂 CLI、MCP 只能把外部消息接进来，解决不了同一条 ReAct 链上的阻塞、多任务上下文缠在一起、本机离线即停。
+编码类 agent 已经能把单条任务推得很远，但常见产品仍以一个 Session 为边界：并行开三五个会话时，人要自己记“哪条上下文在哪”。单任务上限主要看模型；**多任务上限主要看注意力**。外挂 CLI、MCP 只能把外部消息接进来，解决不了同一条 ReAct 链上的阻塞、多任务上下文缠在一起、本机离线即停。
 
 Super-agent 要的是：**对用户像一个连续体**，底层可以用多个 Session，但不应把 Session 管理甩给用户。
 
@@ -81,7 +81,7 @@ flowchart TB
 | [5]–[6] 持久与外环 | 云/本机、长跑可靠 | [paper-05](paper-05-persistence.md) |
 | 实验与开放问题 | 消融、长期记忆、安全 | [paper-06](paper-06-experiments-and-open.md) |
 
-动机与四特征原文：[paper-01](paper-01-motivation-and-four-traits.md)。表中「实验与开放问题」对应论文 **§7–9**，不属于架构模块 [2]–[6] 编号，见 [paper-06](paper-06-experiments-and-open.md) 与下文 [§9](design-abstract.md#sec-9-principles)。
+动机与四特征原文：[paper-01](paper-01-motivation-and-four-traits.md)。表中“实验与开放问题”对应论文 **§7–9**，不属于架构模块 [2]–[6] 编号，见 [paper-06](paper-06-experiments-and-open.md) 与下文 [§9](design-abstract.md#sec-9-principles)。
 
 ---
 
@@ -137,7 +137,7 @@ sequenceDiagram
 
 ## 4. 事件驱动：从 Trigger 到 Worker {#sec-4-events}
 
-驱动从「人一条条 prompt」变成环境里的 **Trigger**（群聊、CR、CI…）。真实接入后流是**高噪声、低行动率**；每条都上大模型会拖垮延迟与成本。做法借 **Fast Path / Slow Path**：代码做来源、范围、白名单等确定性过滤（Fast）；剩候选再给模型 + Policy（Slow）。
+驱动从“人一条条 prompt”变成环境里的 **Trigger**（群聊、CR、CI…）。真实接入后流是**高噪声、低行动率**；每条都上大模型会拖垮延迟与成本。做法借 **Fast Path / Slow Path**：代码做来源、范围、白名单等确定性过滤（Fast）；剩候选再给模型 + Policy（Slow）。
 
 **路由**同样分快慢：Router 负责**新任务**与跨任务协调；归属建立后，同 **Thread**（同一 PR、同一 IM 话题）的后续事件由**代码直送**已订阅 Worker（Fast），不必每条经 Router 再转发。Thread 与 Worker **多对多**；同 Thread 上新事件到达所有订阅者，Worker 可据此自行化解冲突，要点仍经 Router 汇总对外。
 
@@ -155,7 +155,7 @@ flowchart TB
   R --> W
 ```
 
-**上下文**按「窗口即 cache」组织：**Inline** 把近期要用的放进窗口；**Spill** 把超长正文留在外面，窗口里留 ID 与摘要；按引用 **Chain of Recall** 多跳找回旧任务——Router 不可能永远塞满全历史。
+**上下文**按“窗口即 cache”组织：**Inline** 把近期要用的放进窗口；**Spill** 把超长正文留在外面，窗口里留 ID 与摘要；按引用 **Chain of Recall** 多跳找回旧任务——Router 不可能永远塞满全历史。
 
 ```mermaid
 flowchart TB
@@ -167,13 +167,13 @@ flowchart TB
   CoR --> Old[更早 Ticket / Thread]
 ```
 
-**推测执行**：在不确定结果是否有人用之前，后台先试（例如静默复现）；有价值才对外说话，否则全程安静——与 [000 哲学](proto-000-philosophy.md)「少占注意力」同向。
+**推测执行**：在不确定结果是否有人用之前，后台先试（例如静默复现）；有价值才对外说话，否则全程安静——与 [000 哲学](proto-000-philosophy.md)“少占注意力”同向。
 
 **Prototype：Trigger 走 Eval 还是订阅扇出**（[002](proto-002-authorization.md) 与论文 §3.2 同构）：
 
 | 路径 | 何时 | 权限含义 |
 |------|------|----------|
-| **Eval** | 消息未作为「已有 Ticket 的 Thread 上下文」扇出 | 门控 + Policy → 可能产生新 Mandate / Ticket |
+| **Eval** | 消息未作为“已有 Ticket 的 Thread 上下文”扇出 | 门控 + Policy → 可能产生新 Mandate / Ticket |
 | **Subscription 扇出** | Thread 已被 live Ticket 订阅 | 只追加上下文，**不**经 Eval 授予新权限；仍受既有 Mandate 约束 |
 
 Eval 对一批 Trigger 产出 **Decision**（领域常量，见 [001](proto-001-domain.md)）：
@@ -205,7 +205,7 @@ flowchart LR
   Ti -->|Channel| Src
 ```
 
-accept 之后 **Ticket 阶段**（003，自上而下首条匹配）决定面板「待人」与 slot 占用，与 Executor Session 存活**解耦**（SA-R-01）：
+accept 之后 **Ticket 阶段**（003，自上而下首条匹配）决定面板“待人”与 slot 占用，与 Executor Session 存活**解耦**（SA-R-01）：
 
 | 阶段前缀 | 典型含义 |
 |----------|----------|
@@ -218,7 +218,7 @@ accept 之后 **Ticket 阶段**（003，自上而下首条匹配）决定面板�
 
 经典 ReAct 里，同步 `run()` 会占满循环，期间接不了新话。Super-agent 需要 **start/stop 式异步**：慢命令后台跑，当前步结束后仍可处理新 Trigger。DeepSeek Harness 已有类似能力（jobs、shell 提升）；是否默认打开是产品/policy 问题，属 A 线能力面。
 
-对外输出要匹配**信道带宽**：Worker 内长推理不直灌群聊；Router 统一出口。IM 宜短（团队实测过「约百词」级硬限）；GitHub PR、邮件宜结构化长文。
+对外输出要匹配**信道带宽**：Worker 内长推理不直灌群聊；Router 统一出口。IM 宜短（团队实测过“约百词”级硬限）；GitHub PR、邮件宜结构化长文。
 
 ```mermaid
 flowchart LR
@@ -233,13 +233,13 @@ flowchart LR
   Out --> GH[GitHub 结构化]
 ```
 
-**Prompt 与面板**（prototype 产品化层，非 A 线 wire）：[004](proto-004-prompts.md) 把 Router 不写长文、IM **约百词**、Executor 交还超范围消息等写进可版本化 prompt；[005](proto-005-panel.md) 用 Ticket 阶段驱动「只展示需要人的项」，健康态不占屏。mini 的 `webui/` 是通用客户端，**没有** superagent 面板域；若采纳 SA-P-01 / SA-A-07，UX 参考这两份 upstream 文档而非复刻 wire。
+**Prompt 与面板**（prototype 产品化层，非 A 线 wire）：[004](proto-004-prompts.md) 把 Router 不写长文、IM **约百词**、Executor 交还超范围消息等写进可版本化 prompt；[005](proto-005-panel.md) 用 Ticket 阶段驱动“只展示需要人的项”，健康态不占屏。mini 的 `webui/` 是通用客户端，**没有** superagent 面板域；若采纳 SA-P-01 / SA-A-07，UX 参考这两份 upstream 文档而非复刻 wire。
 
 ---
 
 ## 6. 持久化：论文方向 vs 当前 prototype {#sec-6-persistence}
 
-论文第二层解耦：**Agent Loop 与状态可上云**；**重状态的执行环境**（未提交改动、内网、凭据）留在本机，用轻 daemon 按需执行——「脑手分离」。再加 **Watchdog Session**：不只 ping 进程，还要判断 Worker 是否在**推进任务**、是否偏离目标；维护者可用自然语言查因、改 prompt 规则。
+论文第二层解耦：**Agent Loop 与状态可上云**；**重状态的执行环境**（未提交改动、内网、凭据）留在本机，用轻 daemon 按需执行——“脑手分离”。再加 **Watchdog Session**：不只 ping 进程，还要判断 Worker 是否在**推进任务**、是否偏离目标；维护者可用自然语言查因、改 prompt 规则。
 
 公开 prototype 以 **stateDir + 本机执行 + tmux 启停** 为主（[proto-006](proto-006-deployment.md)），**不等同**论文的云 + BYOM + Watchdog 全套。读 B 线时把本节当**方向**，不当 mini 必做清单。
 
@@ -309,7 +309,7 @@ Engine 内五块（依赖单向）：**Intake → Evals → Tickets → Assignme
 
 ## 8. 与 mini（A 线）的边界 {#sec-8-mini}
 
-mini 复现的是 DSH **内核与 wire**（[architecture §2](../../architecture.md#sec-2)）。Super-agent 是**产品编排层**叙事：Ticket、Engine、GitHub Source 整包**不是**对齐义务；下列仅为「若讨论采纳某原则，可能碰到的域」。
+mini 复现的是 DSH **内核与 wire**（[architecture §2](../../architecture.md#sec-2)）。Super-agent 是**产品编排层**叙事：Ticket、Engine、GitHub Source 整包**不是**对齐义务；下列仅为“若讨论采纳某原则，可能碰到的域”。
 
 ```mermaid
 flowchart TB
@@ -346,7 +346,7 @@ flowchart TB
 
 ### 论文 §7 消融（摘要）
 
-论文在合成负载下对比调度方案（非 mini 基准测试）。双层 + 订阅直送在尾延迟上明显优于「单 Session + Subagent 工具 + 中性 prompt」——中性 prompt 下模型常不委派，工作挤在同一 Session 并被新消息打断。去掉 Thread 直送时完成时间几乎不变，但 Router 决策量与 cache-read token 显著上升，说明直送主要**省 Router 负载**而非单纯提速。完整数据与 7.2 Router 批处理见 [paper-06](paper-06-experiments-and-open.md)。
+论文在合成负载下对比调度方案（非 mini 基准测试）。双层 + 订阅直送在尾延迟上明显优于“单 Session + Subagent 工具 + 中性 prompt”——中性 prompt 下模型常不委派，工作挤在同一 Session 并被新消息打断。去掉 Thread 直送时完成时间几乎不变，但 Router 决策量与 cache-read token 显著上升，说明直送主要**省 Router 负载**而非单纯提速。完整数据与 7.2 Router 批处理见 [paper-06](paper-06-experiments-and-open.md)。
 
 | 方案（论文 7.1） | 完成时间 p50（约） | p95（约） |
 |------------------|-------------------|-----------|
