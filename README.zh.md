@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-完整文档（MkDocs）：https://zzkeepcurious.github.io/mini-deepseek-harness-python/ · 仓库内入口 [docs/index.md](docs/index.md)
+完整文档（MkDocs）：https://zkeepcurious.github.io/mini-deepseek-harness-python/ · 仓库内入口 [docs/index.md](docs/index.md)
 
 **Mini DeepSeek Harness** 用 Python 复现 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`，[DeepSeek AI](https://deepseek.com) 开源 Agent 运行时）的核心约定，目标是可直接上生产。依赖 `httpx`、`filelock`、`watchdog`、`pyyaml`；Web 传输层为可选 extra：`pip install ".[web]"`（`fastapi` + `uvicorn`）。
 

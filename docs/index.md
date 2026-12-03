@@ -1,9 +1,9 @@
 # Mini DeepSeek Harness（Python）— 文档入口
 
 > 用 Python（成熟开源库优先，无语义等价库时才用标准库手写）清晰复现 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的核心约定，目标是可直接上生产。
-> 仓库：https://github.com/ZZKeepCurious/mini-deepseek-harness-python
+> 仓库：https://github.com/ZKeepCurious/mini-deepseek-harness-python
 
-仓库根 [README.zh.md](https://github.com/ZZKeepCurious/mini-deepseek-harness-python/blob/main/README.zh.md) 有架构分层与常用命令；本页串联报告、手册与架构/wire 文档。
+仓库根 [README.zh.md](https://github.com/ZKeepCurious/mini-deepseek-harness-python/blob/main/README.zh.md) 有架构分层与常用命令；本页串联报告、手册与架构/wire 文档。
 
 ## 这是什么
 

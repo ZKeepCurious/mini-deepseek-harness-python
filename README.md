@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Full docs (MkDocs): https://zzkeepcurious.github.io/mini-deepseek-harness-python/ · In-repo hub [docs/index.md](docs/index.md)
+Full docs (MkDocs): https://zkeepcurious.github.io/mini-deepseek-harness-python/ · In-repo hub [docs/index.md](docs/index.md)
 
 **Mini DeepSeek Harness** is a Python agent runtime that re-implements the core contracts of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`, the open-source harness by [DeepSeek AI](https://deepseek.com)), aiming to be production-ready. It depends on `httpx`, `filelock`, `watchdog`, and `pyyaml`; the web transport layer is an optional extra: `pip install ".[web]"` (`fastapi` + `uvicorn`).
 
