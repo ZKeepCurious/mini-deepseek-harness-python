@@ -13,7 +13,10 @@ import unittest
 from miniharness.llm import LlmFailure
 from miniharness.llm.pi_ai import (
     DEFAULT_CONTEXT_WINDOW,
+    DEFAULT_MAX_REQUEST_IMAGE_BYTES,
+    DEFAULT_MAX_REQUEST_IMAGES,
     DEFAULT_MAX_TOKENS,
+    DEFAULT_STREAM_IDLE_TIMEOUT_MS,
     PiAiAdapter,
     SUPPORTED_PROTOCOLS,
     resolve_profiles,
@@ -336,6 +339,22 @@ class PiAiAdapterTest(unittest.TestCase):
                 ctx)
         self.assertEqual(raised.exception.code, "REQUEST_HEADERS")
         self.assertIn("fixture header failure", str(raised.exception))
+
+
+class PiAiImageAndIdleBudgetTest(unittest.TestCase):
+    def test_image_request_budget_and_idle_timeout(self):
+        self.assertEqual(DEFAULT_MAX_REQUEST_IMAGE_BYTES, 20 * 1024 * 1024)
+        self.assertEqual(DEFAULT_MAX_REQUEST_IMAGES, 50)
+        self.assertEqual(DEFAULT_STREAM_IDLE_TIMEOUT_MS, 300_000)
+        adapter = PiAiAdapter.from_providers({
+            "acme": {"baseURL": "https://acme.example.com",
+                     "api": "anthropic-messages",
+                     "apiKeyEnv": "ACME_KEY",
+                     "models": [{"id": "m1"}]},
+        })
+        budget = adapter.image_request_budget()
+        self.assertEqual(budget["maxBytes"], DEFAULT_MAX_REQUEST_IMAGE_BYTES)
+        self.assertEqual(budget["maxImages"], DEFAULT_MAX_REQUEST_IMAGES)
 
 
 if __name__ == "__main__":

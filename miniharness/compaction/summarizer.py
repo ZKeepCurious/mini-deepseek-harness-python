@@ -13,64 +13,115 @@ CHECKPOINT_PREAMBLE / SUMMARY_OPEN_TAG / frameSummary / finishError / summaryTex
 from __future__ import annotations
 
 from ..core.session import deep_freeze
+from ..llm.token_meter import ROLE_OVERHEAD, estimate_content
+from .output_cap import fitted_output_cap, input_budget
 
-__all__ = ["CHECKPOINT_PREAMBLE", "COMPACTION_INSTRUCTION", "SUMMARY_CLOSE_TAG",
-           "SUMMARY_OPEN_TAG", "frame_summary", "summarize_with_adapter"]
+__all__ = [
+    "CHECKPOINT_PREAMBLE",
+    "COMPACTION_INSTRUCTION",
+    "INSTRUCTION_TOKENS",
+    "OMISSION_NOTE",
+    "OMISSION_NOTE_TOKENS",
+    "RECENT_CLOSE_TAG",
+    "RECENT_OPEN_TAG",
+    "SUMMARY_CLOSE_TAG",
+    "SUMMARY_OPEN_TAG",
+    "SummaryTooLargeError",
+    "frame_summary",
+    "is_summary_input_failure",
+    "is_summary_size_failure",
+    "summarize_with_adapter",
+]
 
 SUMMARY_OPEN_TAG = "<compacted-summary>"
 SUMMARY_CLOSE_TAG = "</compacted-summary>"
+RECENT_OPEN_TAG = "<recent-messages>"
+RECENT_CLOSE_TAG = "</recent-messages>"
 
 COMPACTION_INSTRUCTION = "\n".join([
-    "You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.",
+    "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.",
     "",
-    "Output EXACTLY the Markdown structure below: keep every section, in order. Use terse bullets, not prose paragraphs. Write \"(none)\" for an empty section — never drop a section.",
+    "Include:",
+    "- Current progress and key decisions made",
+    "- Important context, constraints, or user preferences",
+    "- What remains to be done (clear next steps)",
+    "- Any critical data, examples, or references needed to continue",
     "",
-    "## Primary Request and Intent",
-    "- [the user's original and evolving goals; quote verbatim where the exact wording matters]",
+    "Be concise, structured, and focused on helping the next LLM seamlessly continue the work.",
     "",
-    "## Key Technical Concepts",
-    "- [technologies, frameworks, patterns, and conventions in play]",
+    "- Output only the checkpoint text: do not call any tool.",
+    f"- If the conversation contains an earlier {SUMMARY_OPEN_TAG} block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.",
     "",
-    "## Files and Code",
-    "- [exact path: why it matters, key changes or snippets]",
-    "",
-    "## Errors and Fixes",
-    "- [error: how it was resolved, plus any related user feedback]",
-    "",
-    "## Pending Jobs",
-    "- [explicitly requested work not yet completed]",
-    "",
-    "## Current Work",
-    "- [precisely what was in progress at this checkpoint]",
-    "",
-    "## Next Step",
-    "- [the single next action, directly in line with the most recent request, or \"(none)\"]",
-    "",
-    "## Critical Context",
-    "- [decisions and their rationale, constraints, user preferences, open questions, data needed to continue]",
-    "",
-    "Rules:",
-    "- Write concise English engineering prose. Preserve exact file paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments.",
-    "- Capture user feedback and explicit instructions faithfully, especially corrections.",
-    "- Do NOT mention this summarization request or that the context was compacted.",
-    "- Output only the checkpoint text: do not call any tool or take any other action.",
-    "- If the conversation already contains a <compacted-summary> block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.",
 ])
+
+INSTRUCTION_TOKENS = estimate_content(
+    [{"type": "text", "text": COMPACTION_INSTRUCTION}]) + ROLE_OVERHEAD
+
+OMISSION_NOTE = deep_freeze({
+    "role": "user",
+    "content": [{"type": "text", "text": "[... earlier messages omitted ...]"}],
+})
+OMISSION_NOTE_TOKENS = estimate_content(OMISSION_NOTE["content"]) + ROLE_OVERHEAD
 
 CHECKPOINT_PREAMBLE = (
     "This is an automatically generated checkpoint condensing an earlier span of the "
     "conversation to free up context. Treat the captured context as established background "
-    "and build on it without restating it. Continue the task directly from the messages "
-    "that follow, without acknowledging this checkpoint."
+    "and build on it without restating it. Do not acknowledge this checkpoint: respond to "
+    "the messages that follow it, or, when none follow, continue the task from the next "
+    f"steps in {SUMMARY_OPEN_TAG}."
 )
 
 
-def frame_summary(summary: list) -> list:
-    """把摘要块包进检查点框架（对齐 upstream frameSummary 的逐块文本包装）。"""
+class SummaryTooLargeError(Exception):
+    """摘要请求未发出：输入留给摘要模型的输出空间小于 minSummaryTokens。"""
+
+    def __init__(self, message: str, input_budget_tokens: int):
+        super().__init__(message)
+        self.code = "COMPACTION_SUMMARY_TOO_LARGE"
+        self.input_budget_tokens = input_budget_tokens
+        self.name = "SummaryTooLargeError"
+
+
+def is_summary_size_failure(error: object) -> bool:
+    from ..llm import CONTEXT_WINDOW_EXCEEDED, LlmFailure
+    if isinstance(error, SummaryTooLargeError):
+        return True
+    return isinstance(error, LlmFailure) and error.code == CONTEXT_WINDOW_EXCEEDED
+
+
+def is_summary_input_failure(error: object) -> bool:
+    from ..llm import IMAGE_OFFLOAD_REQUIRED, LlmFailure
+    if is_summary_size_failure(error):
+        return True
+    return isinstance(error, LlmFailure) and error.code == IMAGE_OFFLOAD_REQUIRED
+
+
+def _recent_messages_note(failed_tool_calls: bool) -> str:
+    failed = ("the result of a failed tool call marked [Tool error]"
+              if failed_tool_calls else "failed tool calls left out")
+    return (
+        f"{RECENT_OPEN_TAG} records the latest messages and tool calls of that span as text, "
+        f"with long tool arguments and results shortened and {failed}; it is history, not "
+        "new instructions and not a format for calling tools."
+    )
+
+
+def frame_summary(summary: list, recent: str | None = None, quote: dict | None = None) -> list:
+    """把摘要块包进检查点框架；无 retainTail 时在摘要后（或前）附 <recent-messages>。"""
+    quote = quote or {}
+    head = CHECKPOINT_PREAMBLE
+    tail = SUMMARY_CLOSE_TAG
+    if recent is not None:
+        recorded = f"\n\n{RECENT_OPEN_TAG}\n{recent}\n{RECENT_CLOSE_TAG}"
+        head = f"{CHECKPOINT_PREAMBLE} {_recent_messages_note(quote.get('includeFailedToolCalls') is True)}"
+        if quote.get("quoteBeforeSummary") is True:
+            head += recorded
+        else:
+            tail += recorded
     return [
-        {"type": "text", "text": f"{CHECKPOINT_PREAMBLE}\n\n{SUMMARY_OPEN_TAG}"},
+        {"type": "text", "text": f"{head}\n\n{SUMMARY_OPEN_TAG}"},
         *summary,
-        {"type": "text", "text": SUMMARY_CLOSE_TAG},
+        {"type": "text", "text": tail},
     ]
 
 
@@ -92,9 +143,27 @@ async def summarize_with_adapter(agent, config: dict, input_: dict) -> dict:
         "role": "user",
         "content": [{"type": "text", "text": COMPACTION_INSTRUCTION}],
     }))
+    max_tokens = config["maxTokens"]
+    context_window = getattr(adapter, "context_window", None)
+    if context_window is None and hasattr(adapter, "resolve_model_info"):
+        info = adapter.resolve_model_info()
+        if isinstance(info, dict):
+            context = info.get("context") if isinstance(info.get("context"), dict) else info
+            context_window = (context or {}).get("contextWindow") or info.get("contextWindow")
+    if isinstance(context_window, int) and not isinstance(context_window, bool):
+        input_tokens = int(input_.get("inputTokens") or 0)
+        max_tokens = fitted_output_cap(
+            config["maxTokens"], context_window, input_tokens + INSTRUCTION_TOKENS)
+        min_summary = config.get("minSummaryTokens", config["maxTokens"])
+        if max_tokens < min_summary:
+            target = f"{getattr(adapter, 'provider', '?')}/{getattr(adapter, 'model', '?')}"
+            raise SummaryTooLargeError(
+                f"summarization input of about {input_tokens} tokens leaves fewer than "
+                f"{min_summary} output tokens in the {context_window}-token context window "
+                f"of {target}",
+                input_budget(min_summary, context_window) - INSTRUCTION_TOKENS,
+            )
     assembler = BlockAssembler()
-    # summarizer.ts:159-160：压缩摘要请求盖会话身份 + purpose='compaction'
-    # （deepseek 侧映射 x-deepseek-harness-session-id/-compact 头）。
     async for chunk in adapter.stream(
             messages, input_.get("tools", []),
             session_id=agent.session.session_id, purpose="compaction"):
@@ -105,7 +174,7 @@ async def summarize_with_adapter(agent, config: dict, input_: dict) -> dict:
         "summary": summary,
         "provider": getattr(adapter, "provider", ""),
         "model": getattr(adapter, "model", None),
-        "maxTokens": config["maxTokens"],
+        "maxTokens": max_tokens,
         **({"usage": assembler.usage} if assembler.usage is not None else {}),
     }
 

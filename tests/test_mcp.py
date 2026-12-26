@@ -213,26 +213,36 @@ class TestResourcesRuntime(unittest.TestCase):
 
 
 class TestFixtureConnect(unittest.TestCase):
+    @staticmethod
+    def _wait_tool(reg: ToolRegistry, public_name: str, timeout_s: float = 15.0):
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            tool = reg.resolve(public_name)
+            if tool is not None:
+                return tool
+            time.sleep(0.05)
+        raise AssertionError(
+            f"tool {public_name!r} missing after {timeout_s}s; names={sorted(reg.names())}")
+
     def test_echo(self):
-        reg = ToolRegistry(Context())
+        ctx = Context()
+        self.addCleanup(ctx.dispose)
+        reg = ToolRegistry(ctx)
         conn = run(apply(reg.root, _BASE))
-        try:
-            tool = reg.resolve("mcp__fixture__echo")
-            self.assertIsNotNone(tool)
-            res = run(tool.execute({"message": "hi"}, ToolExec(name="x")))
-            self.assertIn("hi", res["content"][0]["text"])
-        finally:
-            conn.dispose()
+        self.addCleanup(conn.dispose)
+        tool = self._wait_tool(reg, "mcp__fixture__echo")
+        res = run(tool.execute({"message": "hi"}, ToolExec(name="x")))
+        self.assertIn("hi", res["content"][0]["text"])
 
     def test_add(self):
-        reg = ToolRegistry(Context())
+        ctx = Context()
+        self.addCleanup(ctx.dispose)
+        reg = ToolRegistry(ctx)
         conn = run(apply(reg.root, _BASE))
-        try:
-            tool = reg.resolve("mcp__fixture__add")
-            res = run(tool.execute({"a": 1, "b": 2}, ToolExec(name="x")))
-            self.assertEqual(res["content"][0]["text"], "3")
-        finally:
-            conn.dispose()
+        self.addCleanup(conn.dispose)
+        tool = self._wait_tool(reg, "mcp__fixture__add")
+        res = run(tool.execute({"a": 1, "b": 2}, ToolExec(name="x")))
+        self.assertEqual(res["content"][0]["text"], "3")
 
     def test_hashed_name(self):
         reg = ToolRegistry(Context())

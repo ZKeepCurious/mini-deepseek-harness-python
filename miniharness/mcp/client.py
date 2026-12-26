@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from ..core.scope import Context
 from .connection import McpServerConnection
@@ -110,6 +110,17 @@ async def apply(ctx: Context, config: dict) -> McpServerConnection:
 
     connection = McpServerConnection(ctx, normalized, reconnect)
     register_server_context(ctx, normalized["serverName"], connection)
+    manager = ctx.get("mcpManager", strict=False)
+    if manager is not None:
+        manager.register(normalized["serverName"], config, connection)
+
+        def _unregister_manager() -> Callable[[], None]:
+            def _dispose() -> None:
+                manager.unregister(normalized["serverName"])
+
+            return _dispose
+
+        ctx.effect(_unregister_manager, "mcp-client.managerEntry")
     connection.start()
     # fiber 拆解 → dispose 连接（HMR 安全契约的 mini 等价物）。effect execute
     # 返回 bound method → 被吸收为 disposer，拆解时真正执行。

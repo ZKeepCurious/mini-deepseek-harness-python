@@ -147,7 +147,7 @@ class TestWebMainWiresSettingsForms(unittest.TestCase):
 
         captured: dict = {}
 
-        def fake_run_web(api, *, host=None, port=None):
+        def fake_run_web(api, *, host=None, port=None, deployment=None):
             ctx = api.ctx
             captured["settings"] = ctx.get("settings")
             captured["editor_ids"] = [

@@ -1,7 +1,7 @@
 """阶段 4：重试/退避 —— retry-policy 解析、llm-retry 恢复、loop 接线。
 
 上游对照：packages/llm/llm/src/retry-policy.ts + packages/llm/llm-retry/src/index.ts
-+ packages/core/agent/src/runtime-types.ts（agent/request-error）。
++ packages/core/agent/src/runtime-types.ts（agent/request-finish）。
 """
 import asyncio
 import email.utils
@@ -666,11 +666,12 @@ class LifetimeIntegrationTest(unittest.TestCase):
             })
             payload = {
                 "agent": SimpleNamespace(session=session),
-                "turn": 1, "step": 1, "provider": "p",
-                "failure": LlmFailure(RATE_LIMIT, "x"),
+                "turn": 1, "step": 1,
+                "config": {"provider": "p"},
+                "reason": {"kind": "error", "failure": LlmFailure(RATE_LIMIT, "x")},
                 "retryPolicy": policy,
             }
-            task = asyncio.ensure_future(ctx.awaterfall("agent/request-error", payload))
+            task = asyncio.ensure_future(ctx.awaterfall("agent/request-finish", payload))
             await asyncio.sleep(0.05)
             self.assertEqual(
                 [e["type"] for e in session.events], ["llm/retry"])
@@ -680,7 +681,7 @@ class LifetimeIntegrationTest(unittest.TestCase):
             self.assertNotIn(
                 "llm/retry-started", [e["type"] for e in session.events])
             # 拆解后再派发：监听器已注销，waterfall 链尾透传 payload（无 retry 决策）
-            after = await ctx.awaterfall("agent/request-error", payload)
+            after = await ctx.awaterfall("agent/request-finish", payload)
             self.assertIs(after, payload)
 
         asyncio.run(scenario())
@@ -692,7 +693,7 @@ class LifetimeIntegrationTest(unittest.TestCase):
             ctx = Context(name="root")
             apply_retry_planner(ctx)
             # _flat_hooks 条目是 {ctx, fn, global} 包装记录（白盒取 fn）
-            listener = ctx._flat_hooks["agent/request-error"][0]["fn"]
+            listener = ctx._flat_hooks["agent/request-finish"][0]["fn"]
             downstream_calls = []
             await ctx.dispose()
             result = await listener({}, lambda: downstream_calls.append(1))

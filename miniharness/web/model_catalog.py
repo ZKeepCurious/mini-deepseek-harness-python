@@ -133,6 +133,12 @@ def initialize_default_model(
     if has_provider_api_key(ctx, adapter):
         return
     built = catalog()
+    if any(item.get("id") == provider for item in built.get("failures") or []):
+        raise ModelCatalogFault(
+            "models/provider-models-unavailable",
+            f'provider "{provider}" catalog discovery failed',
+            {"provider": provider},
+        )
     group = next((item for item in built["groups"] if item["id"] == provider), None)
     models = group["models"] if group is not None else []
     if not models:

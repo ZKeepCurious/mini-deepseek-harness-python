@@ -35,3 +35,7 @@ export * from "./directoryPicker";
 export * from "./openInApp";
 export * from "./agentPresets";
 export * from "./access";
+export * from "./pluginManager";
+export * from "./pluginMarket";
+export * from "./mcp";
+export * from "./actionCards";

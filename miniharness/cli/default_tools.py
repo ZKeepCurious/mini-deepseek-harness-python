@@ -75,6 +75,10 @@ def default_tools(ctx: Context) -> ToolRegistry:
             and reg.resolve("present") is None):
         from ..deliverables import register_present_tool
         register_present_tool(reg, ctx)
+    runtime = ctx.get("ptcRuntime")
+    if runtime is not None and reg.resolve("run_code") is None:
+        from ..ptc.run_code import create_run_code_tool
+        reg.register(create_run_code_tool(reg, runtime=runtime, ctx=ctx))
     if ctx.get("fs") is not None and reg.resolve("read") is None:
         from ..fs import install_fs_observation_policy, install_fs_tools
 

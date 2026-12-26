@@ -51,10 +51,14 @@ class PiAiRequestHeaderContext(TypedDict, total=False):
 __all__ = [
     "DEFAULT_CONTEXT_WINDOW",
     "DEFAULT_INPUT",
+    "DEFAULT_MAX_REQUEST_IMAGE_BYTES",
+    "DEFAULT_MAX_REQUEST_IMAGES",
     "DEFAULT_MAX_TOKENS",
+    "DEFAULT_STREAM_IDLE_TIMEOUT_MS",
     "PiAiAdapter",
     "PiAiRequestHeaderContext",
     "SUPPORTED_PROTOCOLS",
+    "install_pi_ai",
     "prepare_pi_ai_request_headers",
     "resolve_profiles",
 ]
@@ -65,6 +69,9 @@ SUPPORTED_PROTOCOLS = ("openai-completions", "openai-responses", "anthropic-mess
 DEFAULT_CONTEXT_WINDOW = 262_144
 DEFAULT_MAX_TOKENS = 32_768
 DEFAULT_INPUT = ("text",)
+DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000
+DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024
+DEFAULT_MAX_REQUEST_IMAGES = 50
 
 #: 已移除的预发布字段拒绝（config.ts:371-386）。
 _REMOVED_FIELDS = {
@@ -325,6 +332,12 @@ class PiAiAdapter(LlmAdapter):
             id=m.id, name=m.name, contextWindow=m.context_window,
             maxTokens=m.max_tokens) for m in profile.models]
 
+    def image_request_budget(self) -> dict:
+        return {
+            "maxBytes": DEFAULT_MAX_REQUEST_IMAGE_BYTES,
+            "maxImages": DEFAULT_MAX_REQUEST_IMAGES,
+        }
+
     def resolve_api_key(self, profile: PiAiProviderProfile) -> str | None:
         """按 apiKeyEnv 解析凭据（credential resolver ?? 环境）。"""
         if profile.api_key_env is None:
@@ -393,7 +406,8 @@ class PiAiAdapter(LlmAdapter):
         async def _consume() -> None:
             import httpx
             try:
-                timeout = httpx.Timeout(connect=30.0, read=300.0)
+                timeout = httpx.Timeout(
+                    connect=30.0, read=DEFAULT_STREAM_IDLE_TIMEOUT_MS / 1000)
                 async with httpx.AsyncClient(timeout=timeout) as client:
                     async with client.stream("POST", url, json=body, headers=headers) as resp:
                         if resp.status_code not in (200,):
@@ -695,10 +709,9 @@ def _http_error_chunk(status: int, text: str) -> StreamChunk:
 
 def install_pi_ai(ctx: Context, providers: Any, default_provider: str | None = None,
                   credential_resolver: Any = None) -> PiAiAdapter:
-    """装配 PiAiAdapter；`ctx` 供 `llm-pi-ai/request-headers` waterfall 使用。
-
-    @returns 按 providers 决议的适配器实例（不登记到 ctx 服务——mini 无
-    llm 注册表；调用方直接持有传给 agent-loop）。
-    """
-    return PiAiAdapter.from_providers(providers, credential_resolver,
-                                      default_provider, ctx=ctx)
+    """装配 PiAiAdapter；登记到 ctx.llm 注册表并供 request-headers waterfall 使用。"""
+    from .registry import install_llm
+    adapter = PiAiAdapter.from_providers(providers, credential_resolver,
+                                         default_provider, ctx=ctx)
+    install_llm(ctx, adapter)
+    return adapter

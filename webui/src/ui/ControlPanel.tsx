@@ -12,6 +12,8 @@ interface Props {
   onQueueSteer: (itemId: string) => void;
   onJobKill: (jobId: string) => void;
   onJobPreview?: (jobId: string) => Promise<string | null>;
+  onResumeQueue?: () => void;
+  resumeQueueLabel?: string;
 }
 
 function messageText(item: unknown): string {
@@ -39,6 +41,8 @@ export function ControlPanel({
   onQueueSteer,
   onJobKill,
   onJobPreview,
+  onResumeQueue,
+  resumeQueueLabel = "Resume queue",
 }: Props) {
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
   const [jobPreview, setJobPreview] = useState<Record<string, string>>({});
@@ -56,6 +60,11 @@ export function ControlPanel({
           <>
             <div className="panel-header" style={{ fontSize: 12 }}>队列</div>
             {queue.length === 0 && <div className="empty dim">队列空</div>}
+            {!running && queue.length > 0 && onResumeQueue !== undefined && (
+              <button type="button" className="btn small" onClick={onResumeQueue}>
+                {resumeQueueLabel}
+              </button>
+            )}
             {queue.map((item, i) => {
               const itemId = messageId(item);
               const text = messageText(item);

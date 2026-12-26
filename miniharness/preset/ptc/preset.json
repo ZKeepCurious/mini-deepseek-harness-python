@@ -1,0 +1,16 @@
+{
+  "id": "ptc",
+  "name": "程序化工具（TypeScript）",
+  "description": "以 run_code 为模型入口，绑定宿主工具；默认 Node TypeScript scoped-repl。无 Node 时拒绝启动，不降级 Python",
+  "order": 5,
+  "toolRegistry": "ptc",
+  "persona": {
+    "complete": false,
+    "include_runtime_context": true,
+    "system_prompt": "你通过 run_code 编写 TypeScript 程序调用工具。在程序内 await tools.<name>(args)，只返回需要的结果。"
+  },
+  "tools": [
+    "run_code"
+  ],
+  "provides": []
+}

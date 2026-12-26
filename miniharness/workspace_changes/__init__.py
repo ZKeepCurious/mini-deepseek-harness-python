@@ -26,7 +26,7 @@ __all__ = ["DEFAULT_CONFIG", "WorkspaceChanges", "install_workspace_changes", "n
 name = "workspace-changes"
 
 DEFAULT_CONFIG = {
-    "timeoutMs": 30_000,
+    "timeoutMs": 3_000,
     "outputMaxBytes": 8 * 1024 * 1024,
     "maxFiles": 500,
     "maxFileBytes": 2 * 1024 * 1024,

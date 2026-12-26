@@ -16,6 +16,8 @@ from .assistant_stream import *  # noqa: F401,F403
 from .content import *  # noqa: F401,F403
 from .deepseek_extensions import *  # noqa: F401,F403
 from .plugin_package_inventory_deepseek import *  # noqa: F401,F403
+from .auxiliary_model import AuxiliaryModel, AuxiliaryModelError, install_auxiliary_model
+from .registry import LlmRegistry, install_llm
 
 __all__ = [
     "ACCOUNT_QUOTA",
@@ -23,11 +25,17 @@ __all__ = [
     "ACCOUNT_TOKEN_INVALID",
     "AppIdentity",
     "APP_IDENTITY",
+    "AuxiliaryModel",
+    "AuxiliaryModelError",
+    "install_auxiliary_model",
+    "install_llm",
+    "LlmRegistry",
     "AssistantStreamAccumulator",
     "AUTH",
     "attribution_headers",
     "BlockAssembler",
     "CLIENT_UPGRADE_REQUIRED",
+    "CONTENT_REFUSED",
     "CONTEXT_WINDOW_EXCEEDED",
     "DeepSeekAdapter",
     "EMPTY_RESPONSE",

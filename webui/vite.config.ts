@@ -22,6 +22,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    setupFiles: ["./tests/setup-jsdom.ts"],
     globals: true,
     fileParallelism: false,
     pool: "forks",

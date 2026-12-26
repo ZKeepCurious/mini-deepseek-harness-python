@@ -3,7 +3,7 @@
 对应 dsh 真实源码：packages/llm/llm-retry/src/index.ts（+ history.ts）。
 
 上游语义（已核实，llm-retry/src/index.ts）：
-  * 挂在 agent/request-error waterfall 扩展点：监听器返回 {kind:'retry'}
+  * 挂在 agent/request-finish waterfall 扩展点：监听器返回 {kind:'retry'}
     且不调 next() = 自己接管恢复；调 next() 委派；默认 undefined 失败终局。
   * normal 模式：failure.code 不在 retryableCodes → 立即委派下游（不重试）；
     同 turn/step/provider/policyKey 的 llm/retry 事件计数 ≥ maxRetries →
@@ -295,8 +295,16 @@ def _previous_retry(session, turn: int, step: int, provider: str, policy: dict) 
     return event["data"]["retry"] if event is not None else 0
 
 
+def _finish_failure(payload: dict) -> Any:
+    """从 `agent/request-finish` 取出失败对象；非 error/aborted 返回 None。"""
+    reason = payload.get("reason") if isinstance(payload, dict) else None
+    if not isinstance(reason, dict) or reason.get("kind") not in ("error", "aborted"):
+        return None
+    return reason.get("failure")
+
+
 def apply_retry_planner(ctx) -> None:
-    """在 ctx 上挂载 agent/request-error 恢复监听器（幂等，可多次调用）。
+    """在 ctx 上挂载 agent/request-finish 恢复监听器（幂等，可多次调用）。
 
     对应上游 llm-retry 插件的 apply（app-boot 激活 llm-retry 即注册）；
     mini 无插件装配路径，由装配方（headless / sessions / acp / sdk /
@@ -329,23 +337,35 @@ def apply_retry_planner(ctx) -> None:
             logger=logger,
         )
 
-    async def _on_request_error(payload: dict, next: Callable[[], Any] | None = None) -> Any:
-        """agent/request-error 监听器：复刻上游 llm-retry 的 recover 入口。
+    async def _on_request_finish(payload: dict, next: Callable[[], Any] | None = None) -> Any:
+        """agent/request-finish 监听器：复刻上游 llm-retry 的 recover 入口。
 
-        payload.failure 是 LlmFailure 实例（loop 以异常传入，同上游携带
-        normalized facts 的对象）；retryPolicy 由适配器注册时捕获（上游经
-        注册表 providerRetryPolicy 决议，mini 在请求时直接读适配器字段）。
+        仅 `reason.kind` 为 error/aborted 时进入策略；成功委派下游。
+        retryPolicy 由适配器注册时捕获（mini 在请求时直接读适配器字段）。
         """
         if lifetime.aborted:
-            return None   # 陈旧回调守卫（上游 listener wrapper 首行）
-        task = asyncio.get_running_loop().create_task(_tracked_recover(payload, next))
+            return None
+        failure = _finish_failure(payload)
+        if failure is None:
+            return await next() if next is not None else None
+        config = payload.get("config") if isinstance(payload, dict) else None
+        provider = None
+        if isinstance(config, dict):
+            provider = config.get("provider")
+        recover_payload = {
+            **payload,
+            "provider": provider or payload.get("provider"),
+            "failure": failure,
+        }
+        task = asyncio.get_running_loop().create_task(
+            _tracked_recover(recover_payload, next))
         active.add(task)
         try:
             return await task
         finally:
             active.discard(task)
 
-    disposer = ctx.on("agent/request-error", _on_request_error)
+    disposer = ctx.on("agent/request-finish", _on_request_finish)
 
     def _register() -> Callable[[], Any]:
         """effect body：立即执行、返回 disposer（上游 () => async () => {...} 形态）。

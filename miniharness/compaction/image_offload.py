@@ -4,10 +4,10 @@
 
 当 image-capable 路由以 `IMAGE_OFFLOAD_REQUIRED` 拒绝请求时，插件记录一条
 `image/offload` 决策，选中当前请求顺序里最旧的 retained 输入 occurrence，
-并经 agent 的 request-error waterfall 或 compaction 摘要失败的
+并经 agent 的 request-finish waterfall 或 compaction 摘要失败的
 `compaction/summary-error` 恢复 waterfall 重试。后续请求对这些 occurrence
 发送占位文本（见 `core/session/projections.py`）。两条监听都在信号已取消时
-放手（request-error 委派下游；summary-error 原样上抛）。
+放手（request-finish 委派下游；summary-error 原样上抛）。
 
 这是 durable surface 修复，不是 provider 重试：不消耗重试预算，也不落
 retry 事件。
@@ -78,7 +78,7 @@ def offload_oldest_images(session, source_event_seqs: list[int], count: int) -> 
 def install_image_offload(ctx) -> Any:
     """在 ctx 上安装图像卸载恢复监听（上游 apply）。
 
-    监听 `agent/request-error`：`IMAGE_OFFLOAD_REQUIRED` 且携带
+    监听 `agent/request-finish`：`IMAGE_OFFLOAD_REQUIRED` 且携带
     `offloadImages` 计数、且信号未取消时，对当前 surface 输入节点记录一次
     `image/offload` 决策并返回 `{kind:'retry'}`；无可卸载 occurrence 或已取消
     则委派下游（next）。
@@ -90,9 +90,12 @@ def install_image_offload(ctx) -> Any:
     @param ctx - 拥有监听器的插件上下文。
     @returns disposer。
     """
-    def on_request_error(payload: dict, next_fn):
+    def on_request_finish(payload: dict, next_fn):
         agent = payload.get("agent")
-        failure = payload.get("failure")
+        reason = payload.get("reason") if isinstance(payload, dict) else None
+        failure = None
+        if isinstance(reason, dict) and reason.get("kind") in ("error", "aborted"):
+            failure = reason.get("failure")
         if (agent is None or failure is None
                 or getattr(failure, "code", None) != IMAGE_OFFLOAD_REQUIRED):
             return next_fn()
@@ -122,7 +125,7 @@ def install_image_offload(ctx) -> Any:
             return next_fn()
         return True
 
-    disposer = ctx.on("agent/request-error", on_request_error)
+    disposer = ctx.on("agent/request-finish", on_request_finish)
     summary_disposer = ctx.on("compaction/summary-error", on_summary_error)
 
     def dispose() -> None:

@@ -32,6 +32,8 @@ from miniharness.seams.agent_team.task_board import TeamTaskBoard
 from miniharness.seams.agent_team.tools import install_agent_team_tools
 from miniharness.seams.agent_team.types import (
     Config,
+    REJECTED_CONFIG_KEYS,
+    resolve_public_config,
     SendTeamMessageRequest,
     SpawnTeammateRequest,
     UpdateTeamTaskRequest,
@@ -418,6 +420,33 @@ class TestServiceAndTools(unittest.TestCase):
         with self.assertRaises(TeamError) as cm:
             self.h.spawn(name="later")
         self.assertEqual(cm.exception.code, "TEAM_DISPOSED")
+
+    def test_default_enabled_is_false(self):
+        self.assertFalse(self.h.service.default_enabled)
+
+
+class TestPublicConfig(unittest.TestCase):
+    def test_rejects_old_keys(self):
+        for key in REJECTED_CONFIG_KEYS:
+            with self.assertRaises(ValueError) as raised:
+                resolve_public_config({key: 1})
+            self.assertIn(key, str(raised.exception))
+
+    def test_accepts_max_tasks_and_default_enabled(self):
+        cfg = resolve_public_config({"maxTasks": 8, "defaultEnabled": True})
+        self.assertEqual(cfg.maxTasks, 8)
+        self.assertTrue(cfg.defaultEnabled)
+
+    def test_install_rejects_plugin_dict_old_keys(self):
+        loop, ctx, _reg = _parent_loop("lead-cfg")
+        self.addCleanup(ctx.dispose)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        manager = SubagentContinuationManager(loop, JsonlPersistence(tmp.name))
+        with self.assertRaises(ValueError):
+            install_agent_team(ctx, manager, {"maxMembers": 1})
+        install_agent_team(ctx, manager, {"maxTasks": 4, "defaultEnabled": True})
+        self.assertTrue(ctx.get("agentTeams").default_enabled)
 
 
 if __name__ == "__main__":

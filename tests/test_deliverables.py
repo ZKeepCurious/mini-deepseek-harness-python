@@ -44,6 +44,14 @@ class PresentToolTest(unittest.TestCase):
     def _exec(self, call_id="present-1"):
         return ToolExec(agent=self.loop, name="present", call_id=call_id)
 
+    def _emit_tool_result(self, call_id="present-1", *, is_error=False):
+        event = {
+            "type": "tool/result",
+            "seq": len(self.session.events),
+            "data": {"message": {"toolCallId": call_id, "isError": is_error}},
+        }
+        self.ctx.emit("session/event", {"session": self.session, "event": event})
+
     def test_present_declares_files_and_appends_event(self):
         value = asyncio.run(self.tool.execute(
             {"files": [{"path": "report.md", "description": "Final report"}]},
@@ -52,12 +60,21 @@ class PresentToolTest(unittest.TestCase):
         self.assertEqual(value["turn"], 1)
         self.assertEqual(value["files"],
                          [{"path": expected, "description": "Final report"}])
+        self.assertNotEqual(self.session.events[-1]["type"], "deliverables/presented")
+        self._emit_tool_result()
         event = self.session.events[-1]
         self.assertEqual(event["type"], "deliverables/presented")
         self.assertEqual(thaw(event["data"]), {
             "turn": 1, "callId": "present-1",
             "files": [{"path": expected, "description": "Final report"}],
         })
+
+    def test_present_error_result_does_not_append(self):
+        asyncio.run(self.tool.execute(
+            {"files": [{"path": "report.md"}]}, self._exec()))
+        self._emit_tool_result(is_error=True)
+        types = [event["type"] for event in self.session.events]
+        self.assertNotIn("deliverables/presented", types)
 
     def test_present_rejects_missing_non_file_and_empty(self):
         with self.assertRaisesRegex(ValueError, "file not found"):

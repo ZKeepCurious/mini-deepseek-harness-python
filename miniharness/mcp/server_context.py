@@ -25,14 +25,20 @@ def register_server_context(ctx: Context, server_name: str, handle: Any) -> Any:
     resources = ctx.get("mcpResources")
     if resources is not None:
         provider_disposer = resources.register(server_name, _connection_provider(handle))
-    system_prompt = ctx.get("systemPrompt")
+    system_prompt = ctx.get("systemPrompt", strict=False)
     if system_prompt is not None:
-        system_prompt.section(
-            f"mcp:{server_name}",
-            MCP_SERVERS_ORDER,
-            lambda context: handle.instructions(),
-            complete=False,
+        section_name = f"mcp:{server_name}"
+        exists = any(
+            s.get("name") == section_name
+            for s in getattr(system_prompt, "_sections", ())
         )
+        if not exists:
+            system_prompt.section(
+                section_name,
+                MCP_SERVERS_ORDER,
+                lambda context: handle.instructions(),
+                complete=False,
+            )
     return provider_disposer
 
 

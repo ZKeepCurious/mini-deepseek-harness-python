@@ -5,6 +5,7 @@ import os
 from typing import Any
 
 from .auth import api_token_configured
+from .deployment import WebDeploymentConfig, configure_web_deployment, current_web_deployment
 from .host import is_loopback_host, is_wildcard_host
 from .server import create_app
 
@@ -82,9 +83,22 @@ def assemble_web_api(
     )
 
 
-def run_web(api: Any, *, host: str | None = None, port: int | None = None) -> None:
+def run_web(
+    api: Any,
+    *,
+    host: str | None = None,
+    port: int | None = None,
+    deployment: WebDeploymentConfig | None = None,
+) -> None:
     import uvicorn
 
+    if deployment is not None:
+        configure_web_deployment(deployment)
+    dep = current_web_deployment()
     bind_host, bind_port = resolve_web_bind(host=host, port=port)
     app = build_app(api)
-    uvicorn.run(app, host=bind_host, port=bind_port, **uvicorn_options())
+    ssl_kw: dict[str, Any] = {}
+    if dep.tls_certfile and dep.tls_keyfile:
+        ssl_kw["ssl_certfile"] = dep.tls_certfile
+        ssl_kw["ssl_keyfile"] = dep.tls_keyfile
+    uvicorn.run(app, host=bind_host, port=bind_port, **uvicorn_options(), **ssl_kw)

@@ -30,16 +30,20 @@ class FakeLlmAdapter(LlmAdapter):
         self._reasoning_effort = reasoning_effort
         self.calls = 0
 
-    def resolve_model_info(self) -> dict:
+    def resolve_model_info(self, provider: str | None = None, model: str | None = None) -> dict:
         """假模型声明支持文本与图片输入（教学扩展）。
 
         上游无对应适配器；mini 以声明能力使 ACP 富媒体在 fake 路径可测
         （支持图片输入才宣称 promptCapabilities.image）。"""
         return {
-            "provider": self.provider,
-            "model": self.model,
+            "provider": provider or self.provider,
+            "model": model or self.model,
             "input_modalities": ["text", "image"],
         }
+
+    def list_models(self, provider: str | None = None) -> list:
+        model = self.model
+        return [{"id": model, "name": model}]
 
     def available_models(self) -> list:
         model = self.model

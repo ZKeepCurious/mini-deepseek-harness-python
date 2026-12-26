@@ -52,13 +52,17 @@ import { QuotaNotice } from "../ui/QuotaNotice";
 import { RightDock } from "../ui/RightDock";
 import { SettingsDialog } from "../ui/SettingsDialog";
 import type { SettingsSection } from "../ui/SettingsDialog";
+import { OnboardingWizard, onboardingDismissed } from "../ui/OnboardingWizard";
 import { Composer } from "../composer/Composer";
 import { useModelCatalog } from "./useModelCatalog";
 import { BrandSlot } from "../ui/BrandSlot";
+import { SlotList } from "../slots/SlotList";
 import { DirectoryPickerDialog } from "../ui/DirectoryPickerDialog";
 import { EditWorkspaceEnvironmentDialog } from "../ui/EditWorkspaceEnvironmentDialog";
 import { environmentForWorkspace } from "../wire/workspace-environment";
 import { OpenInAppMenu } from "../ui/OpenInAppMenu";
+import { BUILTIN_LOCALES, canonicalLocale, localeFromBrowser, t, type BuiltinLocale } from "../infra/locale";
+import { resolveShortcutAction } from "../infra/shortcuts";
 
 const TerminalPanel = lazy(() =>
   import("../ui/TerminalPanel").then((module) => ({ default: module.TerminalPanel })),
@@ -67,6 +71,10 @@ const TerminalPanel = lazy(() =>
 type View = "chat" | "trajectory";
 
 export function App() {
+  const [locale, setLocale] = useState<BuiltinLocale>(() =>
+    localeFromBrowser(typeof navigator === "undefined" ? [] : navigator.languages),
+  );
+  const [shortcutSheet, setShortcutSheet] = useState(false);
   const bk = useBackend();
   const settings = useSettings(bk.onEmit);
   const permissionCatalog = usePermissionCatalog(bk.onEmit);
@@ -92,6 +100,7 @@ export function App() {
   const goal = useGoal(bk.selectedId, goalChangeSeq);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsEntry, setSettingsEntry] = useState<SettingsSection | undefined>(undefined);
+  const [onboardingOpen, setOnboardingOpen] = useState(() => !onboardingDismissed());
   const [view, setView] = useState<View>("chat");
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -134,6 +143,45 @@ export function App() {
     return () => window.removeEventListener("beforeunload", save);
   }, [bk.selectedId]);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      const inEditor = target !== null && (
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "INPUT" ||
+        target.isContentEditable
+      );
+      const inTerminal = target?.closest(".terminal-panel") !== null;
+      const scope = shortcutSheet || settingsOpen
+        ? "modal"
+        : inTerminal
+          ? "terminal"
+          : inEditor
+            ? "editor"
+            : "page";
+      const action = resolveShortcutAction(event, scope === "editor" || scope === "terminal" ? "page" : scope);
+      if (scope === "editor" || scope === "terminal") {
+        if (action !== "overlay.escape") return;
+      }
+      if (action === "layout.toggleSidebar") {
+        event.preventDefault();
+        setDock((current) => ({ ...current, collapsed: !current.collapsed, fullscreen: false }));
+        return;
+      }
+      if (action === "layout.shortcuts") {
+        event.preventDefault();
+        setShortcutSheet((open) => !open);
+        return;
+      }
+      if (action === "overlay.escape" && shortcutSheet) {
+        event.preventDefault();
+        setShortcutSheet(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcutSheet, settingsOpen]);
+
   const dockVisible = bk.selectedId !== null && !dock.collapsed;
 
   const setViewAndPersist = (next: RightView): void => {
@@ -167,6 +215,7 @@ export function App() {
   };
 
   const queue = bk.selectedId ? inboxQueue(bk.projections[bk.selectedId]?.inbox) : [];
+  const selectedProjections = bk.selectedId ? bk.projections[bk.selectedId] : undefined;
   const jobs = bk.selectedId ? bk.jobs[bk.selectedId] ?? [] : [];
   const selectedApproval =
     bk.selectedId === null
@@ -267,6 +316,11 @@ export function App() {
             onOpen={bk.selectSession}
           />
         )}
+        <SlotList
+          name="layout.sidebar.footer"
+          context={{ sessionId: bk.selectedId, home: bk.host?.home }}
+          className="sidebar-slot-footer"
+        />
       </div>
 
       <div className="panel center">
@@ -348,6 +402,9 @@ export function App() {
               feedbackRating={messageFeedback.ratingOf}
               onFeedbackRate={(messageId, rating) => void messageFeedback.setRating(messageId, rating)}
               onFeedbackClear={(messageId) => void messageFeedback.clearRating(messageId)}
+              projections={selectedProjections}
+              performanceUsage={preferences.performanceUsage}
+              agentId={bk.selectedId}
             />
           ) : (
             <Trajectory
@@ -418,6 +475,10 @@ export function App() {
                   ? Promise.resolve("缺少会话")
                   : modelCatalog.select(bk.selectedId, provider, model)
               }
+              queueLength={queue.length}
+              inbox={bk.selectedId ? bk.projections[bk.selectedId]?.inbox : undefined}
+              onResumeQueue={() => void bk.resumeQueue()}
+              resumeQueueLabel={t(locale, "resumeQueue")}
             />
           </>
         )}
@@ -480,6 +541,8 @@ export function App() {
               onQueueSteer={(itemId) => void bk.updateQueue(itemId, { kind: "steer" })}
               onJobKill={(jobId) => void bk.killJob(jobId)}
               onJobPreview={(jobId) => bk.previewJobOutput(jobId)}
+              onResumeQueue={() => void bk.resumeQueue()}
+              resumeQueueLabel={t(locale, "resumeQueue")}
             />
           )}
         </RightDock>
@@ -491,7 +554,27 @@ export function App() {
         ) : (
           <span>connecting…</span>
         )}
-        <span>{bk.connected ? "已连接" : "未连接"}</span>
+        <span>{bk.connected ? t(locale, "connected") : t(locale, "disconnected")}</span>
+        <label className="dim">
+          <span className="sr-only">locale</span>
+          <select
+            aria-label="locale"
+            value={locale}
+            onChange={(event) => setLocale(canonicalLocale(event.target.value))}
+          >
+            {BUILTIN_LOCALES.map((item) => (
+              <option key={item} value={item}>{item}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="btn small ghost"
+          aria-label={t(locale, "shortcuts")}
+          onClick={() => setShortcutSheet(true)}
+        >
+          {t(locale, "shortcuts")}
+        </button>
         {bk.passiveState && bk.selectedId && (
           <span className="dim">
             passive cursor {bk.passiveState.cursor}
@@ -526,6 +609,23 @@ export function App() {
         {bk.error && <span className="err" style={{ color: "var(--err)" }}>{bk.error}</span>}
       </div>
 
+      {shortcutSheet && (
+        <div className="shortcut-sheet" role="dialog" aria-label={t(locale, "shortcuts")}>
+          <div className="panel">
+            <div className="panel-header">
+              {t(locale, "shortcuts")}
+              <button type="button" className="btn small ghost" onClick={() => setShortcutSheet(false)}>
+                Esc
+              </button>
+            </div>
+            <div className="panel-body">
+              <div>Mod+Alt+B · sidebar</div>
+              <div>Mod+/ · {t(locale, "shortcuts")}</div>
+              <div>Escape · overlay</div>
+            </div>
+          </div>
+        </div>
+      )}
       <SettingsDialog
         open={settingsOpen}
         settings={settings}
@@ -540,7 +640,20 @@ export function App() {
         }
         initialSection={settingsEntry}
         modelCatalog={modelCatalog}
+        sessionId={bk.selectedId}
       />
+      {onboardingOpen && !modelCatalog.loading && (
+        <OnboardingWizard
+          account={account}
+          hasProvider={(modelCatalog.catalog?.groups.length ?? 0) > 0}
+          onOpenModels={() => {
+            setOnboardingOpen(false);
+            setSettingsEntry("models");
+            setSettingsOpen(true);
+          }}
+          onDismiss={() => setOnboardingOpen(false)}
+        />
+      )}
       {quota.notice !== null && (
         <QuotaNotice
           code={quota.notice.code}

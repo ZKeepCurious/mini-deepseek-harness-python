@@ -144,9 +144,10 @@ class ExecutorTest(unittest.TestCase):
         agent = _Agent()
         agent.session = session
         payload = {"agent": agent,
-                   "failure": LlmFailure(IMAGE_OFFLOAD_REQUIRED, "need offload",
-                                         offload_images=1)}
-        outcome = ctx.waterfall("agent/request-error", payload)
+                   "reason": {"kind": "error",
+                              "failure": LlmFailure(IMAGE_OFFLOAD_REQUIRED, "need offload",
+                                                    offload_images=1)}}
+        outcome = ctx.waterfall("agent/request-finish", payload)
         self.assertEqual(outcome, {"kind": "retry"})
         self.assertEqual(_floor(session), [True])
 
@@ -164,8 +165,9 @@ class ExecutorTest(unittest.TestCase):
         agent = _Agent()
         agent.session = session
         payload = {"agent": agent,
-                   "failure": LlmFailure("RATE_LIMIT", "slow down")}
-        outcome = ctx.waterfall("agent/request-error", payload)
+                   "reason": {"kind": "error",
+                              "failure": LlmFailure("RATE_LIMIT", "slow down")}}
+        outcome = ctx.waterfall("agent/request-finish", payload)
         self.assertIs(outcome, payload)
         self.assertEqual(_floor(session), [False])
 
@@ -184,10 +186,11 @@ class ExecutorTest(unittest.TestCase):
         agent = _Agent()
         agent.session = session
         payload = {"agent": agent,
-                   "failure": LlmFailure(IMAGE_OFFLOAD_REQUIRED, "need offload",
-                                         offload_images=1),
+                   "reason": {"kind": "error",
+                              "failure": LlmFailure(IMAGE_OFFLOAD_REQUIRED, "need offload",
+                                                    offload_images=1)},
                    "signal": types.SimpleNamespace(aborted=True)}
-        outcome = ctx.waterfall("agent/request-error", payload)
+        outcome = ctx.waterfall("agent/request-finish", payload)
         self.assertIs(outcome, payload)
         self.assertEqual(_floor(session), [False])
 

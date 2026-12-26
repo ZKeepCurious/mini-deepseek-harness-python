@@ -1,12 +1,12 @@
 """原始字节上传路由（对齐 packages/client/file-upload/src/http-route.ts）。
 
-`POST /api/session/uploadFileBinary?sessionId=<id>&name=<display>`：
-  * 只接受 `application/octet-stream`，请求体按块流式落盘（不聚合、不 base64）；
+`POST /api/session/uploadFileBinary?sessionId=<id>&name=<display>&mediaType=<type>`：
+  * 只接受 `application/octet-stream`；无 `mediaType` 按原样文件流式落盘，
+    有 `mediaType` 走图片校验与规范化；
   * 载体拒绝 405（allow: POST）/ 415 / 400（缺 sessionId）；
-  * 业务结果固定 HTTP 200：`{ok:true, value:{receiptId,file}}` 或
+  * 业务结果固定 HTTP 200：`{ok:true, value:{receiptId,file|image}}` 或
     `{ok:false, error:{code,message,details}}`；
-  * 成功后向 `ctx.fileUploads` 签收 receipt，prompt 以 `{type:'file',receiptId}`
-    引用。
+  * 成功后向 `ctx.fileUploads` 签收 receipt。
 
 载体差异：上游 `request.signal` 由 Node 请求对象提供；mini 用显式 abort 标记，
 客户端断连时在下一个块边界停止并让附件存储删除 spool。
@@ -23,7 +23,7 @@ from fastapi.responses import Response
 from starlette.requests import ClientDisconnect
 
 from ..attachment.error import AttachmentError
-from ..attachment.types import SaveFileStreamAttachment
+from ..attachment.types import SaveFileStreamAttachment, SaveImageAttachment
 
 __all__ = [
     "UPLOAD_FILE_BINARY_PATH",
@@ -61,6 +61,7 @@ async def handle_file_upload_http(api: Any, request: Request) -> Response:
     if session_id is None or session_id == "":
         return Response("sessionId is required", status_code=400)
     name = request.query_params.get("name")
+    declared_type = request.query_params.get("mediaType")
 
     session = api.store.get(session_id)
     if session is None:
@@ -106,6 +107,18 @@ async def handle_file_upload_http(api: Any, request: Request) -> Response:
             yield item
 
     def save():
+        if declared_type:
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in source():
+                total += len(chunk)
+                if total > 20 * 1024 * 1024:
+                    raise AttachmentError(
+                        "Image exceeds the deployment size limit.",
+                        "IMAGE_TOO_LARGE")
+                chunks.append(chunk)
+            return attachments.save_image(SaveImageAttachment(
+                data=b"".join(chunks), mediaType=declared_type, name=name))
         return attachments.save_file_stream(SaveFileStreamAttachment(
             data=source(), signal=abort, name=name))
 

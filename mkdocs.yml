@@ -75,11 +75,13 @@ nav:
   - 学习路径:
       - 路径与模式: guides/learning-paths.md
       - Wire 导读: guides/wire-tour.md
+      - Web 自托管部署: guides/web-deployment.md
       - 走查 T1 headless: guides/traces/headless-one-task.md
       - 走查 T2 持久化: guides/traces/persistence-kill-resume.md
       - 走查 T3 Web unary: guides/traces/web-unary-session.md
       - 走查 T4 审批流: guides/traces/web-follow-approval.md
       - 走查 T5 SDK: guides/traces/sdk-stdio.md
+  - 全景定位: landscape.md
   - 架构与对齐: architecture.md
   - 接口契约参考: interface-wire.md
   - Super-agent 设计参照:

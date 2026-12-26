@@ -129,9 +129,15 @@ class PtcRuntime:
 
     @property
     def program_format(self) -> str:
-        """源求值形态（``'function-body'`` / ``'repl'``），独立于 provider 是否为
-        某 owner 保留状态（上游 programFormat）。默认 ``'function-body'``。"""
+        """源求值形态（``'function-body'`` / ``'repl'`` / ``'scoped-repl'``），独立于
+        provider 是否为某 owner 保留状态（上游 programFormat）。默认
+        ``'function-body'``。"""
         return "function-body"
+
+    @property
+    def retains_state(self) -> bool:
+        """是否按 ``stateOwner`` 隔离并保留程序环境（上游 retainsState）。"""
+        return False
 
     async def release(self, owner) -> None:
         """释放某 owner 的保留环境并等待其执行资源（上游 release）。

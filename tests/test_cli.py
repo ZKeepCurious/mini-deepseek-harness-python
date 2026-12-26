@@ -104,6 +104,25 @@ class TestLauncherFlags(unittest.TestCase):
                 self.assertEqual(kwargs["host"], "192.168.1.5")
                 self.assertEqual(kwargs["port"], 9000)
 
+    def test_deployment_flags_forwarded_to_web_main(self):
+        from miniharness.web import launcher as web_launcher
+
+        with tempfile.TemporaryDirectory() as home:
+            with mock_patch.object(web_launcher, "run_web") as run_web_mock:
+                _run_cli(
+                    [
+                        "--profile", "web",
+                        "--public-url", "https://agent.example.test/",
+                        "--trusted-host", "agent.example.test",
+                        "--trusted-host", "*.extra.example",
+                    ],
+                    env={"DSH_HOME": home, "MINIHARNESS_HOME": home},
+                )
+                dep = run_web_mock.call_args.kwargs["deployment"]
+                self.assertEqual(dep.public_url, "https://agent.example.test/")
+                self.assertIn("agent.example.test", dep.trusted_hosts)
+                self.assertIn("*.extra.example", dep.trusted_hosts)
+
     def test_wildcard_host_fails(self):
         # 通配地址（0.0.0.0 / ::）加载期拒绝；具体地址与主机名放行（上游 webserver）
         for bad in ("0.0.0.0", "::", "::ffff:0.0.0.0"):

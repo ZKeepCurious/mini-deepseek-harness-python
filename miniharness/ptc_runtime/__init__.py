@@ -9,8 +9,8 @@ packages/experimental/ptc-runtime-python。
 
   * `types.py` —— seam 词汇类型（PtcRunRequest/Spec/Result/Failure + 绑定契约）；
   * `service.py` —— PtcRuntime Service Definition + 保留名常量与绑定校验；
-  * `runtime.py` —— `PythonPtcRuntime`：CPython 子进程执行模型 Python，绑定经
-    行 JSON 管道桥接，预算/中止/输出上限与正交失败分类。
+  * `runtime.py` —— `PythonPtcRuntime`：CPython 子进程执行模型 Python（显式轨）；
+  * `node_runtime.py` —— `NodeTypeScriptPtcRuntime`：Node scoped-repl（`ptc` preset 默认轨，无 Node fail-closed）。
 
 载体差异（sharp→Pillow 类先例）：上游 Node 后端用 worker/subprocess + fd-3 wire；
 mini 用 CPython 子进程 + stdin/stdout 行 JSON 协议。子进程非安全边界（上游同款声明）。
@@ -43,6 +43,13 @@ from .runtime import (
     PythonPtcRuntime,
     install_ptc_runtime,
 )
+from .node_runtime import (
+    NodeTypeScriptPtcRuntime,
+    PtcNodeUnavailable,
+    PtcRuntimeConflict,
+    install_ptc_runtime_node,
+    resolve_node_bin,
+)
 
 __all__ = [
     "DEFAULT_MAX_LOG_BYTES",
@@ -64,7 +71,12 @@ __all__ = [
     "PtcRunSpec",
     "PtcRuntime",
     "PythonPtcRuntime",
+    "NodeTypeScriptPtcRuntime",
+    "PtcNodeUnavailable",
+    "PtcRuntimeConflict",
     "install_ptc_runtime",
+    "install_ptc_runtime_node",
+    "resolve_node_bin",
     "is_portable_identifier",
     "validate_binding_namespaces",
 ]

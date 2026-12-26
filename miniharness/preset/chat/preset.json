@@ -1,0 +1,16 @@
+{
+  "id": "chat",
+  "name": "对话模式",
+  "description": "对话与检索：web 搜索，不挂文件系统与 shell；上下文压缩随装配挂载",
+  "order": 4,
+  "toolRegistry": "native",
+  "persona": {
+    "complete": false,
+    "include_runtime_context": true,
+    "system_prompt": "你是一个对话助手。优先用检索和已有上下文回答，不要改用户的工作区文件。"
+  },
+  "tools": [
+    "web_search"
+  ],
+  "provides": []
+}

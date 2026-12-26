@@ -2,16 +2,23 @@ import { useCallback, useEffect, useState } from "react";
 import {
   listAgentPresets,
   readAgentPreset,
+  selectAgentPreset,
   type AgentPresetDocument,
   type AgentPresetRow,
 } from "../wire/agentPresets";
+import { RpcFailure } from "../wire/rpc";
 
-export function SettingsAgentPresets() {
+interface Props {
+  sessionId?: string | null;
+}
+
+export function SettingsAgentPresets({ sessionId }: Props) {
   const [presets, setPresets] = useState<AgentPresetRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [documents, setDocuments] = useState<Record<string, AgentPresetDocument>>({});
+  const [selecting, setSelecting] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -51,7 +58,9 @@ export function SettingsAgentPresets() {
 
   return (
     <div className="settings-agent-presets">
-      <p className="settings-lead">部署内可用的 Agent 组合；会话首回合开始前可在 RPC 面选定。</p>
+      <p className="settings-lead">
+        部署内可用的 Agent 组合。仅在会话首回合开始前可选定；锁定后报 agent-preset/locked。
+      </p>
       {error !== null && (
         <div className="settings-banner error" role="alert">
           {error}
@@ -82,6 +91,28 @@ export function SettingsAgentPresets() {
               </button>
               {preset.description !== undefined && preset.description !== "" && (
                 <p className="dim">{preset.description}</p>
+              )}
+              {sessionId !== undefined && sessionId !== null && sessionId !== "" && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={selecting !== null || preset.broken === true}
+                  onClick={() => {
+                    setSelecting(preset.id);
+                    setError(null);
+                    void selectAgentPreset(sessionId, preset.id)
+                      .catch((caught) => {
+                        if (caught instanceof RpcFailure && caught.code === "agent-preset/locked") {
+                          setError("当前会话已开始，预设已锁定。");
+                          return;
+                        }
+                        setError(caught instanceof Error ? caught.message : String(caught));
+                      })
+                      .finally(() => setSelecting(null));
+                  }}
+                >
+                  {selecting === preset.id ? "选定中…" : "用于当前会话"}
+                </button>
               )}
               {open && doc !== undefined && (
                 <pre className="settings-agent-preset-doc">{doc.content}</pre>

@@ -43,8 +43,10 @@ class GitRunner:
             stdin: bytes | None = None, max_bytes: int | None = None,
             signal: Any = None) -> dict:
         _raise_if_aborted(signal)
-        command = [self.executable, *args]
+        command = [self.executable, "-c", "core.hooksPath=/dev/null",
+                   "-c", "core.fsmonitor=false", *args]
         environment = os.environ.copy()
+        environment.pop("GIT_CONFIG", None)
         environment.update({
             "GIT_CONFIG_COUNT": "0",
             "GIT_TERMINAL_PROMPT": "0",

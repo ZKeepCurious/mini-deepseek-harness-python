@@ -17,6 +17,9 @@ launcher 选项（对齐 args.ts，已核实）：
                               host 须为具体地址（通配 0.0.0.0/:: 拒绝），
                               port ∈ 0..65535（0 = OS 分配）；缺省走环境/缺省
                               （见 web/launcher）
+  --public-url <url>          对外可达 URL（反代后的 https 入口；remoteConnection）
+  --trusted-host <host>       可重复；公开 URL 主机须在此受信列表（或 env 列表）
+  --tls-cert / --tls-key      uvicorn 终止 TLS 的证书与私钥路径
 
 mini 扩展/简化（须标注）：
   - --config 为 mini 教学扩展（上游无此标志）
@@ -32,7 +35,7 @@ mini 扩展/简化（须标注）：
   - web profile 的 host/port：`--host`/`--port` 显式参数 > 环境
     MINIHARNESS_WEB_HOST / MINIHARNESS_WEB_PORT（缺省 127.0.0.1 / 0，OS 分配），
     见 web/launcher.py
-  - 不实现上游 `--no-open` / `--trusted-host`（mini 无浏览器自动打开 / trust 栅栏面）
+  - 不实现上游 `--no-open`（mini 无浏览器自动打开）
   - sessions 子命令为 mini 教学扩展（上游会话管理在 web 表层）
   - presets 子命令为 mini 教学扩展（上游 preset 管理是 web 表层 Remote 服务）：
     名单/投影/选择/删除，投影与 PresetLockedError 语义对齐，见 cli/preset_cmds.py
@@ -66,6 +69,7 @@ USAGE = (
     "Usage:\n"
     '  miniharness --profile headless "task"    answer one task, print the final assistant text, and exit\n'
     "  miniharness --profile web [--host HOST] [--port PORT]\n"
+    "          [--public-url URL] [--trusted-host HOST]... [--tls-cert PATH --tls-key PATH]\n"
     "                                          start the web service (FastAPI; requires fastapi/uvicorn)\n"
     "                                          --host <concrete addr> (no wildcard), --port 0..65535 (0 = OS assign)\n"
     "  miniharness --dump-config                print the final composed configuration (read-only)\n"
@@ -86,7 +90,14 @@ def _parse_launcher(args: list[str]) -> dict[str, Any]:
     """launcher 选项解析（对齐上游 commander passThroughOptions/enablePositionalOptions，
     args.ts:123-129）：launcher 的 flags 在前，到第一个它不认识的 token 截止，
     其后全部（含选项形态）归 booted app（mini 即 headless 任务文本）。"""
-    parsed: dict[str, Any] = {"profile": None, "configs": [], "patches": [], "dump": None, "task": []}
+    parsed: dict[str, Any] = {
+        "profile": None,
+        "configs": [],
+        "patches": [],
+        "dump": None,
+        "task": [],
+        "trusted_hosts": [],
+    }
     i = 0
     while i < len(args):
         a = args[i]
@@ -116,6 +127,26 @@ def _parse_launcher(args: list[str]) -> dict[str, Any]:
             if not 0 <= port <= 65535:
                 raise _UsageError(f"--port must be in 0..65535, got {port!r}")
             parsed["port"] = port
+            i += 2
+        elif a == "--public-url":
+            if i + 1 >= len(args):
+                raise _UsageError(f"option {a!r} requires a value")
+            parsed["public_url"] = args[i + 1]
+            i += 2
+        elif a == "--trusted-host":
+            if i + 1 >= len(args):
+                raise _UsageError(f"option {a!r} requires a value")
+            parsed["trusted_hosts"].append(args[i + 1])
+            i += 2
+        elif a == "--tls-cert":
+            if i + 1 >= len(args):
+                raise _UsageError(f"option {a!r} requires a value")
+            parsed["tls_cert"] = args[i + 1]
+            i += 2
+        elif a == "--tls-key":
+            if i + 1 >= len(args):
+                raise _UsageError(f"option {a!r} requires a value")
+            parsed["tls_key"] = args[i + 1]
             i += 2
         elif a == "--config":
             if i + 1 >= len(args):
@@ -293,7 +324,7 @@ def _main(args: list[str]) -> None:
         if parsed["task"]:
             sys.stderr.write("error: web profile takes no task arguments (starts a server instead)\n")
             sys.exit(1)
-        _web_main(parsed.get("host"), parsed.get("port"))
+        _web_main(parsed)
         return
 
     from .headless import headless_main
@@ -307,7 +338,7 @@ def _main(args: list[str]) -> None:
     headless_main(task)
 
 
-def _web_main(host: str | None = None, port: int | None = None) -> None:
+def _web_main(parsed: dict[str, Any]) -> None:
     """web profile 组装：boot/profile 驱动的组合装配。
 
     cli→web 是 launcher 语义的单方向依赖（组装面在 cli，运行面在 web，
@@ -351,7 +382,15 @@ def _web_main(host: str | None = None, port: int | None = None) -> None:
     from ..preset.registry import install_agent_preset_registry
     from ..settings.forms import install_settings_forms
     from ..settings_controller import install_settings_controller
+    from ..web.deployment import WebDeploymentConfig
     from ..web.launcher import assemble_web_api, run_web
+
+    deployment = WebDeploymentConfig.from_env().with_cli_overrides(
+        public_url=parsed.get("public_url"),
+        trusted_hosts=tuple(parsed.get("trusted_hosts") or ()),
+        tls_certfile=parsed.get("tls_cert"),
+        tls_keyfile=parsed.get("tls_key"),
+    )
     from .default_tools import default_tools
 
     try:
@@ -394,7 +433,12 @@ def _web_main(host: str | None = None, port: int | None = None) -> None:
     if projections is not None:
         register_agent_preset_projection(projections)
     api = assemble_web_api(ctx, adapter, tools=reg, roster=roster)
-    run_web(api, host=host, port=port)
+    run_web(
+        api,
+        host=parsed.get("host"),
+        port=parsed.get("port"),
+        deployment=deployment,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover

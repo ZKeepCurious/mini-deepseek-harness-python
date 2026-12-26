@@ -243,10 +243,36 @@ input.input { background: var(--bg-elevated); color: var(--text); border: 1px so
 
 .composer { position: relative; padding: 10px 14px 12px; border-top: 1px solid var(--border); background: var(--bg); }
 .composer-card { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.composer-input-wrap { position: relative; width: 100%; }
+.composer-placeholder { position: absolute; left: 2px; top: 4px; right: 2px; color: var(--text-dim); pointer-events: none; line-height: 1.5; white-space: pre-wrap; }
 .composer-input { width: 100%; min-height: 30px; max-height: calc(14 * 1.5em + 20px); overflow-y: auto; resize: none; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 2px; }
-.composer-input::placeholder { color: var(--text-dim); }
-.composer-input:disabled { opacity: .55; }
+.composer-input:focus { outline: none; }
+.composer-input[contenteditable="false"] { opacity: .55; }
+.composer-lexical-paragraph { margin: 0; }
+.composer-token {
+  display: inline;
+  border-radius: 4px;
+  padding: 0 4px;
+  margin: 0 1px;
+  background: var(--accent-dim);
+  color: var(--text);
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.composer-token--command,
+.composer-token--skill { color: var(--accent); }
+.composer-token--file,
+.composer-token--directory { color: var(--ok); }
+.composer-token--session { color: var(--warn); }
 .composer-toolbar { display: flex; align-items: center; gap: 6px; }
+.composer-toolbar-slots { display: flex; align-items: center; gap: 6px; }
+.settings-nav-extra { display: contents; }
+.settings-slot-footer { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.sidebar-slot-footer { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding: 8px 10px 10px; }
+.slot-hoc-root, .slot-chain-root { display: contents; }
+.slot-hoc-inner { display: contents; }
 .composer-toolbar .spacer { flex: 1; }
 .composer-mode { display: flex; gap: 4px; }
 .composer-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -557,5 +583,21 @@ input.input { background: var(--bg-elevated); color: var(--text); border: 1px so
 .quota-notice-title { font-weight: 600; }
 .quota-notice-message { color: var(--text-dim); }
 .quota-notice-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+
+.settings-plugins-panes { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: 12px; margin: 8px 0 16px; }
+.settings-plugins-list { display: flex; flex-direction: column; gap: 4px; }
+.settings-plugins-list h3, .settings-plugins-install h3, .settings-plugins-market h3, .settings-plugins-mcp h3, .settings-models-auxiliary h3 { font-size: 12px; margin: 12px 0 6px; }
+.settings-plugin-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px; color: var(--text); font: inherit; font-size: 12px; padding: 6px 8px; cursor: pointer; }
+.settings-plugin-pick.active { border-color: var(--accent); }
+.settings-plugins-install-row { display: flex; gap: 6px; margin: 6px 0; }
+.settings-plugins-install-row .input { flex: 1; min-width: 0; }
+.settings-plugin-market-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.settings-badge.warn { border-color: var(--warn); color: var(--warn); }
+.action-cards { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 16px; }
+.action-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--bg-elevated); }
+.action-card header { display: flex; align-items: center; gap: 8px; }
+.action-card-actions { display: flex; gap: 6px; margin-top: 8px; }
+.action-card-slot { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+.onboarding-dialog { width: min(480px, 92vw); }
 
 

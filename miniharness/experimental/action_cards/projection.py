@@ -1,4 +1,8 @@
-"""actionCards 会话投影（对齐 packages/experimental/action-cards/src/projection.ts）。"""
+"""actionCards 会话投影（对齐 packages/interaction/action-cards/src/projection.ts）。
+
+首个有效 `action-card` 围栏成为该回合卡片，id 取 assistant 消息 id。不读推理区，
+不回写旧卡 `replaced`。分叉继承前缀与子代理会话不产生提案。
+"""
 from __future__ import annotations
 
 import json
@@ -7,8 +11,8 @@ from typing import Any
 from ...core.session.json import thaw
 from ...core.session.plugin_record import plugin_record_of
 from ...session_projection import ProjectionDefinition
+from .fence import action_card_fences
 
-PROPOSE_ACTION = "propose_action"
 PLUGIN_DECISION = "plugin:action-cards/decision"
 
 STATUS_PREAMBLE = (
@@ -19,14 +23,80 @@ STATUS_PREAMBLE = (
 STATUS_CLOSING = "Continue with the user’s current request."
 
 
-def _init_state(_header: dict, inherited_event_count: int) -> dict:
+def _init_state(header: dict, inherited_event_count: int) -> dict:
     return {
         "inheritedEventCount": inherited_event_count,
+        "offers": header.get("origin") != "subagent",
         "view": {"proposals": {}, "decisions": {}},
-        "calls": {},
         "admittedTurn": None,
         "pendingStatus": {},
-        "queued": 0,
+    }
+
+
+def _parsed_json(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return None
+
+
+def _card_fields(message: dict) -> dict | None:
+    for block in message.get("content") or []:
+        if not isinstance(block, dict) or block.get("type") != "text":
+            continue
+        text = block.get("text")
+        if not isinstance(text, str):
+            continue
+        for fence in action_card_fences(text):
+            raw = _parsed_json(fence)
+            if not isinstance(raw, dict):
+                continue
+            action = raw.get("action")
+            title = raw.get("title")
+            brief = raw.get("brief")
+            details = raw.get("details")
+            if not isinstance(action, str) or not action:
+                continue
+            if not isinstance(title, str) or not title.strip():
+                continue
+            if not isinstance(brief, str) or not brief.strip():
+                continue
+            if details is None:
+                details = {}
+            if not isinstance(details, dict):
+                continue
+            return {
+                "action": action,
+                "title": title.strip(),
+                "brief": brief.strip(),
+                "details": details,
+            }
+    return None
+
+
+def _decided(state: dict, data: Any, seq: int) -> dict:
+    if not isinstance(data, dict):
+        return state
+    card_id = data.get("cardId") or data.get("callId")
+    action = data.get("action")
+    phase = data.get("phase")
+    if not isinstance(card_id, str) or not card_id:
+        return state
+    if not isinstance(action, str) or not action:
+        return state
+    if not isinstance(phase, str) or not phase:
+        return state
+    decision = {"cardId": card_id, "action": action, "phase": phase}
+    extra = data.get("data")
+    if isinstance(extra, dict):
+        decision["data"] = extra
+    return {
+        **state,
+        "view": {
+            **state["view"],
+            "decisions": {**state["view"]["decisions"], card_id: decision},
+        },
+        "pendingStatus": {**state["pendingStatus"], card_id: seq},
     }
 
 
@@ -35,18 +105,7 @@ def _apply(state: dict, event: dict) -> dict:
     if seq < state["inheritedEventCount"]:
         return state
     event_type = event.get("type")
-    data = event.get("data") or {}
-    if event_type == "turn/start":
-        if not state["calls"]:
-            return state
-        return {**state, "calls": {}}
-    if event_type == "agent/inbox/spliced":
-        if data.get("target") != "next-turn":
-            return state
-        removed = data.get("removedCount") or 0
-        inserted = data.get("inserted") or []
-        queued = max(0, state["queued"] - removed + len(inserted))
-        return {**state, "queued": queued}
+    data = thaw(event.get("data") or {})
     if event_type == "user/message":
         source = data.get("source") if isinstance(data, dict) else None
         if not isinstance(source, dict) or source.get("kind") != "action-cards":
@@ -57,72 +116,36 @@ def _apply(state: dict, event: dict) -> dict:
             if value > through
         }
         return {**state, "pendingStatus": pending}
-    if event_type == "tool/call":
-        if data.get("name") != PROPOSE_ACTION:
+    if event_type == "assistant/message":
+        if not state["offers"] or data.get("interrupted") is True:
             return state
-        try:
-            raw = json.loads(data.get("arguments") or "{}")
-        except json.JSONDecodeError:
+        turn = data.get("turn")
+        if state["admittedTurn"] == turn:
             return state
-        for key in ("action", "title", "brief", "details"):
-            if key not in raw:
-                return state
-        if not str(raw.get("title", "")).strip() or not str(raw.get("brief", "")).strip():
-            return state
-        call_id = data.get("callId")
-        if not call_id:
-            return state
-        call = {
-            "turn": data.get("turn"),
-            "action": raw["action"],
-            "title": raw["title"],
-            "brief": raw["brief"],
-            "details": raw["details"],
-        }
-        return {**state, "calls": {**state["calls"], call_id: call}}
-    if event_type == "tool/result":
         message = data.get("message") or {}
-        call_id = message.get("toolCallId")
-        if call_id not in state["calls"]:
+        if not isinstance(message, dict):
             return state
-        call = state["calls"][call_id]
-        calls = {key: value for key, value in state["calls"].items() if key != call_id}
-        if message.get("isError") is True or state["admittedTurn"] == call["turn"]:
-            return {**state, "calls": calls}
-        decisions = dict(state["view"]["decisions"])
-        for earlier in state["view"]["proposals"].values():
-            if earlier["callId"] not in decisions:
-                decisions[earlier["callId"]] = {
-                    "callId": earlier["callId"],
-                    "action": earlier["action"],
-                    "phase": "replaced",
-                }
-        proposal = {"callId": call_id, **call}
+        fields = _card_fields(message)
+        if fields is None:
+            return state
+        card_id = message.get("id")
+        if not isinstance(card_id, str) or not card_id:
+            return state
+        proposal = {"cardId": card_id, "turn": turn, **fields}
         return {
             **state,
-            "calls": calls,
-            "admittedTurn": call["turn"],
+            "admittedTurn": turn,
             "view": {
-                "proposals": {**state["view"]["proposals"], call_id: proposal},
-                "decisions": decisions,
+                **state["view"],
+                "proposals": {**state["view"]["proposals"], card_id: proposal},
             },
         }
+    if event_type == "action-cards/decision":
+        return _decided(state, data, seq)
     record = plugin_record_of(event)
     if record is None or record["type"] != PLUGIN_DECISION:
         return state
-    decision = thaw(record["data"])
-    if not isinstance(decision, dict):
-        return state
-    for key in ("callId", "action", "phase"):
-        if not isinstance(decision.get(key), str) or not decision[key]:
-            return state
-    call_id = decision["callId"]
-    view = {
-        "proposals": state["view"]["proposals"],
-        "decisions": {**state["view"]["decisions"], call_id: decision},
-    }
-    pending = {**state["pendingStatus"], call_id: seq}
-    return {**state, "view": view, "pendingStatus": pending}
+    return _decided(state, thaw(record["data"]), seq)
 
 
 def action_cards_view(state: dict) -> dict:
@@ -133,6 +156,6 @@ action_card_projection = ProjectionDefinition(
     "actionCards",
     init=_init_state,
     apply=_apply,
-    state_version=2,
+    state_version=4,
     view=action_cards_view,
 )

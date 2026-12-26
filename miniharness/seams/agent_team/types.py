@@ -30,6 +30,9 @@ __all__ = [
     "TeamMembership",
     "TeamView",
     "Config",
+    "PUBLIC_CONFIG_KEYS",
+    "REJECTED_CONFIG_KEYS",
+    "resolve_public_config",
     "SpawnTeammateRequest",
     "SpawnTeammateResult",
     "SendTeamMessageRequest",
@@ -309,15 +312,41 @@ class TeamView:
     tasks: list[TeamTaskView]
 
 
+REJECTED_CONFIG_KEYS = frozenset({
+    "maxMembers", "maxMessageBytes", "disposalTimeoutMs", "maxPendingMessagesPerMember",
+})
+PUBLIC_CONFIG_KEYS = frozenset({"maxTasks", "defaultEnabled"})
+
+
 @dataclass(frozen=True)
 class Config:
-    """Team 服务部署上限；None 取默认。"""
+    """Team 服务部署上限。公开配置仅 maxTasks / defaultEnabled。
 
-    maxMembers: int | None = None
+    maxMembers 等旧键只允许作为内部测试/运行时字段由代码构造，不得出现在
+    插件配置对象里（见 resolve_public_config）。
+    """
+
     maxTasks: int | None = None
+    defaultEnabled: bool | None = None
+    maxMembers: int | None = None
     maxPendingMessagesPerMember: int | None = None
     maxMessageBytes: int | None = None
     disposalTimeoutMs: int | None = None
+
+
+def resolve_public_config(raw: dict | None = None) -> Config:
+    """校验插件配置对象：只接受 maxTasks / defaultEnabled，拒绝旧键。"""
+    if raw is None:
+        return Config()
+    if not isinstance(raw, dict):
+        raise ValueError("TeamConfig must be an object")
+    for key in raw:
+        if key in REJECTED_CONFIG_KEYS or key not in PUBLIC_CONFIG_KEYS:
+            raise ValueError(f'TeamConfig: unknown key "{key}"')
+    enabled = raw.get("defaultEnabled", False)
+    if enabled is not None and not isinstance(enabled, bool):
+        raise ValueError("TeamConfig.defaultEnabled must be a boolean")
+    return Config(maxTasks=raw.get("maxTasks"), defaultEnabled=enabled)
 
 
 @dataclass(frozen=True)

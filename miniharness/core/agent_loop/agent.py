@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from typing import Any, Callable
 
 # 死循环守卫上限（对齐上游：dsh 无硬性 step 上限，由模型停止/宿主干预终止；
@@ -75,6 +76,22 @@ from ..tools import (
     ToolExec,
     ToolRegistry,
 )
+
+
+def _as_llm_failure(failure: Any) -> LlmFailure:
+    """finish.failure 或抛出值归一为 LlmFailure（供 request-finish reason）。"""
+    if isinstance(failure, LlmFailure):
+        return failure
+    if isinstance(failure, dict):
+        return LlmFailure(
+            failure.get("code", "UNKNOWN"),
+            failure.get("message", "模型流在 finish 处失败"),
+            status=failure.get("status"),
+            provider_retry_after_ms=failure.get("providerRetryAfterMs"),
+            request_id=failure.get("requestId"),
+            offload_images=failure.get("offloadImages"),
+        )
+    return LlmFailure("UNKNOWN", str(failure) if failure is not None else "模型流在 finish 处失败")
 
 
 def canonical_header(config: dict, *, tools: list | None = None,
@@ -190,7 +207,7 @@ def _replayed_next_turn(session) -> int:
 class _AbortProxy:
     """AbortSignal 的 asyncio 替身：aborted/event 反映宿主 loop 的取消标记。
 
-    供 agent/request-error 的 signal 字段与 llm-retry/流桥的可取消等待使用
+    供 agent/request-finish 的 signal 字段与 llm-retry/流桥的可取消等待使用
     （对齐上游 AbortSignal：aborted 布尔 + abort 事件；取消后不再重试）。
     event 为每轮新建的 asyncio.Event（_open_turn），置位即取消。
     """
@@ -315,7 +332,7 @@ class AgentLoop:
         # llm-retry 延迟等待与流桥据此事件驱动中止（对齐上游 AbortSignal 的
         # abort 事件；不用 Task.cancel——取消是协作式的，见 asyncio 化重构设计）
         self._cancel_event: asyncio.Event | None = None
-        # 重试规划器（agent/request-error 监听器）由装配方显式挂载：
+        # 重试规划器（agent/request-finish 监听器）由装配方显式挂载：
         # AgentLoop 构造无副作用（迁移步骤 3，对齐上游插件 apply 时挂载）
         self._abort_proxy = _AbortProxy(self)
         # request/header 频次基线（上游 requestHeaderLogged/first anchor）：布尔，
@@ -392,7 +409,8 @@ class AgentLoop:
         enter 会话（捕获 detach disposer 归本 loop 所有）→ announce 公告 →
         派发 `agent/session-start`（载波路由）。announce 监听器抛错时回滚
         enter（上游同款：throwing session/created listener rolls the attach
-        back）。会话必须未进店（prepare 产物）；已进店 → enter fail loud。
+        back）。会话未进店时 enter+announce；同一实例已进店（resume 冷挂）
+        则跳过 enter/announce，只登记 agent。店内是另一实例 → fail loud。
 
         @param source 发布来源（上游 'startup' / resume 等调用方措辞）。
         @returns self（便于链式装配）。
@@ -401,13 +419,18 @@ class AgentLoop:
         if sessions is None:
             raise RuntimeError(
                 "publish requires the sessions service: install_sessions(ctx) first")
-        self._detach_session = sessions.enter(self.session)
-        try:
-            sessions.announce(self.session)
-        except Exception:
-            detach, self._detach_session = self._detach_session, None
-            detach()
-            raise
+        existing = sessions.get(self.session.session_id)
+        if existing is None:
+            self._detach_session = sessions.enter(self.session)
+            try:
+                sessions.announce(self.session)
+            except Exception:
+                detach, self._detach_session = self._detach_session, None
+                detach()
+                raise
+        elif existing is not self.session:
+            raise RuntimeError(
+                f'session "{self.session.session_id}" is already entered by another instance')
         # R4：登记为 ctx.agents 的 live 实例（对齐上游 publish() 的 agents.enter +
         # announce）。安装 agents 服务的组合上下文 → 注册 + agent/created；未安装
         # （裸单测装配）则跳过，assert_live 亦随之不强制（见 core/agents.py）。
@@ -1043,11 +1066,10 @@ class AgentLoop:
         留下平衡的空 step。请求信封不含 system（V3 废止 header.system；系统
         提示词走 system/message surface 节点）。
 
-        失败恢复（阶段 4）：适配器抛 LlmFailure 时派发 agent/request-error
-        waterfall（上游 agent-loop 同语义扩展点）；{kind:'retry'} → 同 step
-        内重新发起模型请求（同一 messages，历史不因失败 attempt 改变；
-        request/header 只落一次——上游仅在 header 变化时追加、attempt/重试
-        不重复落）
+        请求结束（阶段 4）：流读完后一律派发 `agent/request-finish`
+        （成功 / 失败 / 中止同事件；已移除 `agent/request-error`）。监听器
+        返回 `{kind:'retry', beforeResend?}` → 先落 `assistant/attempt`（若
+        尚未结算）、等 `beforeResend`、同 step 再发。request/header 只落一次。
 
         A5（上游 agent.ts:496-517 buildRequest）：request/header 信封除
         initial/resume/change 外新增 reason 'series' 与可选 startsSeries:true
@@ -1179,7 +1201,7 @@ class AgentLoop:
                            {"agent": self, "boundary": "request"},
                            this_arg=self._carrier)
 
-        return await self._stream_attempt(assembly)
+        return await self._stream_attempt(assembly, config)
 
     def _system_prompt_projection(self, rendered: str, in_history: bool,
                                   starts_series: bool) -> list[tuple[dict, dict]]:
@@ -1324,36 +1346,69 @@ class AgentLoop:
             defaults["reasoningEffort"] = True
         return defaults or None
 
-    async def _stream_attempt(self, assembly: dict | None = None) -> list[dict]:
-        """一次 step 内的模型请求 attempt 循环（上游 request → retry → 终局）。
+    def _settle_attempt(self, live: AssistantStreamAttempt) -> None:
+        """失败 / 弃用 attempt 落 `assistant/attempt`（内嵌流，不进 surface）。"""
+        live.settle("assistant/attempt",
+                    lambda: self.session.append("assistant/attempt", {
+                        "turn": self._turn, "step": self._step,
+                        "stream": live.stream,
+                    })["seq"])
 
-        每次循环首次都会重新派生 messages，以便 compaction checkpoint
-        的 surface replace 生效。流式 async 迭代 + 每 chunk 取消检查：取消
-        （cancel 置位 → 流桥抛 StreamAborted 或循环提前 break）时先按流序
-        定稿可安全落盘的前缀（interruptedBlocks：text/reasoning，丢一切
-        tool-call），回合再以 cancel 置的 aborted 闭合；失败 attempt
-        （LlmFailure / finish-error 路径）落 `assistant/attempt`（V2：内嵌
-        完整流，不留 surface message）。正常完成落 `assistant/message`，
-        同样内嵌 `stream: AssistantStreamRecord[]`（替代旧版逐 chunk 落盘 +
-        sourceEventSeqs 引用）。
+    async def _dispatch_request_finish(
+            self, live: AssistantStreamAttempt, config: dict, reason: dict,
+            start_time: int, end_time: int):
+        """派发 `agent/request-finish`（上游 agent.ts:496-510）。"""
+        payload: dict[str, Any] = {
+            "agent": self,
+            "turn": self._turn,
+            "step": self._step,
+            "attemptId": live.attempt_id,
+            "config": config,
+            "reason": reason,
+            "startTime": start_time,
+            "endTime": max(start_time, end_time),
+            "retryPolicy": getattr(self.adapter, "retry_policy", None),
+            "signal": self._abort_proxy,
+        }
+        if live.usage is not None:
+            payload["usage"] = live.usage
+        return await self.ctx.awaterfall(
+            "agent/request-finish", payload, this_arg=self._carrier)
 
-        P0-3：每次 attempt 准入前刷新运行时上下文（上游 agent.ts:411；与
-        step 首准入同源——首 attempt 因已提交去重而不重复落盘）。
+    async def _apply_retry_action(
+            self, live: AssistantStreamAttempt, action: Any) -> bool:
+        """若 action 为 retry：结算未结束的 attempt、等 beforeResend。
+
+        @returns True 表示应 continue 下一 attempt。取消落在窗口内返回后由
+        调用方检查 `_cancelled`。
+        """
+        if not (isinstance(action, dict) and action.get("kind") == "retry"):
+            return False
+        if not live.ended:
+            self._settle_attempt(live)
+        if self._cancelled:
+            return True
+        before = action.get("beforeResend")
+        if before is not None:
+            result = before()
+            if hasattr(result, "__await__"):
+                await result
+        return True
+
+    async def _stream_attempt(self, assembly: dict | None, config: dict) -> list[dict]:
+        """一次 step 内的模型请求 attempt 循环（上游 request → finish → 终局）。
+
+        每次循环重新派生 messages，以便 compaction checkpoint 的 surface
+        replace 生效。流读完（含 finish error/aborted）派发
+        `agent/request-finish`；适配器抛 `LlmFailure` 折成同形状 reason 再派发。
+        本地取消（StreamAborted / `_cancelled`）不定稿 request-finish。
         """
         while True:
-            # 请求准入前的运行时上下文刷新（重试时可捕捉 step 内变更）
             self._admit_runtime_context(assembly)
             messages = self._derive_history()
-            # file 块投影（alpha.1，llm/content.ts projectFilesToText）：请求组装
-            # 无条件把 file（含嵌套 tool-result）换为 handle 文本——file 永不原生
-            # dispatch；路径解析经 attachments 服务的 file_host_path（未安装该
-            # 服务或路径不可达 → handle 文本走「无可读路径」分支）。
             attachments = self.ctx.get("attachments")
             resolve = (attachments.file_host_path) if attachments is not None else None
             messages = project_files_to_text(messages, resolve)
-            # 工具更新投影（上游 llm/index.ts projectToolUpdates，运行时在
-            # adapter 派发前执行）：按路由 toolUpdate 能力裁剪 developer 工具
-            # 增删块与声明；缺省路由发完整当前工具表、无更新消息。
             projected = project_tool_updates(
                 messages, self._tool_definitions(),
                 tool_update_capability(self.adapter), self.session.tool_history())
@@ -1368,7 +1423,8 @@ class AgentLoop:
                 self._emit_assistant_stream_frame,
             )
             self._assistant_attempt_counter += 1
-            settled = False
+            start_time = int(time.time() * 1000)
+            thrown: LlmFailure | None = None
             try:
                 stream = self.adapter.stream(
                     messages, tools, self._abort_proxy,
@@ -1379,75 +1435,57 @@ class AgentLoop:
                     if self._cancelled:
                         break
             except StreamAborted:
-                # 协作式取消：定稿前缀后返回空调用列表（无可见内容则落 attempt）
                 self._finalize_interrupted_prefix(live)
                 return []
-            except LlmFailure as e:
-                # 失败 attempt 落 assistant/attempt（内嵌流），再走 request-error
-                if not settled:
-                    live.settle("assistant/attempt",
-                                lambda: self.session.append("assistant/attempt", {
-                                    "turn": self._turn, "step": self._step,
-                                    "stream": live.stream,
-                                })["seq"])
-                    settled = True
-                action = await self.ctx.awaterfall("agent/request-error", {
-                    "agent": self,
-                    "turn": self._turn,
-                    "step": self._step,
-                    "provider": self.adapter.provider,
-                    "failure": e,
-                    "retryPolicy": getattr(self.adapter, "retry_policy", None),
-                    "signal": self._abort_proxy,
-                }, this_arg=self._carrier)
-                if self._cancelled:
-                    return []   # 取消落在恢复窗口：失败 attempt 不定稿
-                if isinstance(action, dict) and action.get("kind") == "retry":
-                    continue
-                raise
-            if self._cancelled:
-                # 非桥接适配器提前 break 的取消出口
+            except LlmFailure as error:
+                thrown = error
+            end_time = int(time.time() * 1000)
+            if self._cancelled and thrown is None:
                 self._finalize_interrupted_prefix(live)
                 return []
 
-            # finish 缺省 {kind: 'stop'}（上游 assembler.finish getter 缺省展开）
-            finish = live.finish or {"kind": "stop"}
-            if finish["kind"] == "max-tokens":
-                self._turn_end = {"kind": "max-tokens"}   # max-tokens 粘滞
-            # 对齐上游：finish {kind:'error'|'aborted', failure} 是带内失败路径，
-            # 落 assistant/attempt（内嵌流）后走 request-error waterfall
-            if finish["kind"] in ("error", "aborted"):
-                failure = finish.get("failure") or {}
-                exc = LlmFailure(
-                    failure.get("code", "UNKNOWN"),
-                    failure.get("message", "模型流在 finish 处失败"),
-                    status=failure.get("status"),
-                    provider_retry_after_ms=failure.get("providerRetryAfterMs"),
-                    request_id=failure.get("requestId"),
-                )
-                if not settled:
-                    live.settle("assistant/attempt",
-                                lambda: self.session.append("assistant/attempt", {
-                                    "turn": self._turn, "step": self._step,
-                                    "stream": live.stream,
-                                })["seq"])
-                    settled = True
-                action = await self.ctx.awaterfall("agent/request-error", {
-                    "agent": self,
-                    "turn": self._turn,
-                    "step": self._step,
-                    "provider": self.adapter.provider,
-                    "failure": exc,
-                    "retryPolicy": getattr(self.adapter, "retry_policy", None),
-                    "signal": self._abort_proxy,
-                }, this_arg=self._carrier)
+            if thrown is not None:
+                self._settle_attempt(live)
+                reason = {"kind": "error", "failure": thrown}
+                action = await self._dispatch_request_finish(
+                    live, config, reason, start_time, end_time)
                 if self._cancelled:
-                    return []   # 取消落在恢复窗口：失败 attempt 不定稿
-                if isinstance(action, dict) and action.get("kind") == "retry":
+                    return []
+                if await self._apply_retry_action(live, action):
+                    if self._cancelled:
+                        return []
+                    continue
+                raise thrown
+
+            finish = live.finish or {"kind": "stop"}
+            if finish["kind"] in ("error", "aborted"):
+                exc = _as_llm_failure(finish.get("failure"))
+                self._settle_attempt(live)
+                reason = {"kind": finish["kind"], "failure": exc}
+                if finish.get("maxTokens") is not None:
+                    reason["maxTokens"] = finish["maxTokens"]
+                action = await self._dispatch_request_finish(
+                    live, config, reason, start_time, end_time)
+                if self._cancelled:
+                    return []
+                if await self._apply_retry_action(live, action):
+                    if self._cancelled:
+                        return []
                     continue
                 raise exc
 
-            # assistant/message 的 source 对齐上游 {kind:'model', provider, model}
+            action = await self._dispatch_request_finish(
+                live, config, finish, start_time, end_time)
+            if self._cancelled:
+                return []
+            if await self._apply_retry_action(live, action):
+                if self._cancelled:
+                    return []
+                continue
+
+            if finish["kind"] == "max-tokens":
+                self._turn_end = {"kind": "max-tokens"}
+
             assistant_message = create_message("assistant", live.blocks(), {
                 "kind": "model",
                 "provider": self.adapter.provider,
@@ -1462,7 +1500,6 @@ class AgentLoop:
             live.settle("assistant/message",
                         lambda: self.session.append("assistant/message", message_data,
                                                     surfaceOp="append")["seq"])
-
             return [
                 b for b in assistant_message["content"] if b.get("type") == "tool-call"
             ]

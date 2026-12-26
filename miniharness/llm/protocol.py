@@ -42,6 +42,7 @@ __all__ = [
     "attribution_headers",
     "BlockAssembler",
     "CLIENT_UPGRADE_REQUIRED",
+    "CONTENT_REFUSED",
     "CONTEXT_WINDOW_EXCEEDED",
     "EMPTY_RESPONSE",
     "IMAGE_OFFLOAD_REQUIRED",
@@ -344,6 +345,7 @@ STREAM_CHUNK_KINDS = frozenset({
 AUTH = "AUTH"
 RATE_LIMIT = "RATE_LIMIT"
 CONTEXT_WINDOW_EXCEEDED = "CONTEXT_WINDOW_EXCEEDED"
+CONTENT_REFUSED = "CONTENT_REFUSED"
 QUOTA = "QUOTA"
 INVALID_REQUEST = "INVALID_REQUEST"
 SERVER = "SERVER"
@@ -502,16 +504,15 @@ class LlmAdapter:
         """
         raise NotImplementedError
 
-    def resolve_model_info(self) -> dict:
+    def resolve_model_info(self, provider: str | None = None, model: str | None = None) -> dict:
         """模型能力声明：{provider, model, input_modalities}。
 
-        教学扩展：上游 resolveModelInfo 是 llm 服务方法（按 provider/model
-        解析 catalog）；mini 以适配器实例方法承载（无 catalog，简化标注）。
-        input_modalities 含 'image' 才宣称支持图片输入。
+        上游 resolveModelInfo 是 llm 服务方法（按 provider/model 解析 catalog）；
+        mini 以适配器实例方法承载。input_modalities 含 'image' 才宣称支持图片输入。
         """
         return {
-            "provider": self.provider,
-            "model": self.model,
+            "provider": provider or self.provider,
+            "model": model or self.model,
             "input_modalities": ["text"],
         }
 

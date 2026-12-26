@@ -8,11 +8,13 @@ Full docs (MkDocs): https://zkeepcurious.github.io/mini-deepseek-harness-python/
 
 Upstream is built on **everything is a plugin** and [Cordis](https://github.com/cordiverse/cordis) ([_A Programming Paradigm for Spatiotemporal Composability_](https://github.com/cordiverse/paper)). This repo rebuilds the event-sourced session log, plugin event bus, turn/step agent loop, and the capability-seam triangle (Service Definition / Provider / Consumer).
 
-> **Production-oriented re-implementation, not a byte-for-byte port.** Not affiliated with DeepSeek AI. Wire, session log, and reliability/security/interop semantics target production readiness; deviations from upstream are documented explicitly.
+> **Production-oriented re-implementation, not a byte-for-byte port.** Not affiliated with DeepSeek AI. Wire, session log, and reliability/security/interop semantics target production readiness; deviations from upstream are documented explicitly. Upstream alignment anchor (**self-hosted Web deliverable**): **`dsh-v0.4.0-alpha.1`**; scope: [docs/landscape.md](docs/landscape.md).
 >
 > **Disclaimer:** much of the analysis report and handbook was written with AI assistance and may misread upstream sources; treat the upstream `deepseek-harness` repo as authoritative.
 
 ## Architecture
+
+This repo delivers the **agent runtime kernel + web host** (DSH-aligned session and wire). It does **not** include a full agent platform (orchestration, sandbox pools, tool gateway) or an enterprise operational-ontology engine. Scope and integration seams: [docs/landscape.md](docs/landscape.md).
 
 At runtime: `boot` / `loader` → append-only Session log → projections and Agent loop → `web/` wire with `webui/` as wire-only client. Module layout and chapter acceptance tests: [docs/system-map.md](docs/system-map.md). Learning paths: [docs/guides/learning-paths.md](docs/guides/learning-paths.md). Package mapping: [docs/architecture.md](docs/architecture.md).
 
@@ -59,6 +61,7 @@ CLI state lives under `MINIHARNESS_HOME` (default `~/.miniharness`): sessions in
 | If you need… | See |
 |---|---|
 | Handbook home + 16-chapter table | [docs/index.md](docs/index.md) |
+| Landscape (runtime vs platform vs ontology) | [docs/landscape.md](docs/landscape.md) |
 | System map (modules, Fig S1–S6, acceptance tests) | [docs/system-map.md](docs/system-map.md) |
 | Learning paths (read-along vs greenfield) | [docs/guides/learning-paths.md](docs/guides/learning-paths.md) |
 | Module ↔ upstream package table | [docs/architecture.md](docs/architecture.md) |

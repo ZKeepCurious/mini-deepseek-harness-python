@@ -11,6 +11,7 @@ from miniharness.web.model_catalog import (
     ModelCatalogFault,
     build_model_catalog,
     has_provider_api_key,
+    initialize_default_model,
 )
 
 
@@ -66,3 +67,69 @@ class TestBuildModelCatalog(unittest.TestCase):
         )
         self.assertEqual(catalog["routableProviders"], ["fake"])
         self.assertEqual(catalog["failures"], [])
+
+    def test_provider_failure_is_isolated_from_other_groups(self):
+        ctx = Context(name="catalog-fail")
+        self.addCleanup(ctx.dispose)
+
+        class _Adapter:
+            profiles = {"ok": {}, "bad": {}}
+
+        def models_for_route(route: str):
+            if route == "bad":
+                raise RuntimeError("discovery exploded")
+            return [{"id": "ok-model", "name": "ok-model"}]
+
+        catalog = build_model_catalog(
+            ctx=ctx,
+            adapter=_Adapter(),
+            default_selection={"provider": "ok", "model": "ok-model"},
+            models_for_route=models_for_route,
+        )
+        self.assertEqual(catalog["routableProviders"], ["ok"])
+        self.assertEqual(catalog["groups"][0]["id"], "ok")
+        self.assertEqual(catalog["failures"][0]["id"], "bad")
+        self.assertIn("exploded", catalog["failures"][0]["message"])
+
+
+class TestInitializeDefaultModel(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.ctx = Context(name="init-default")
+        self.addCleanup(self.ctx.dispose)
+        self.settings = install_settings(
+            self.ctx, path=os.path.join(self._tmp.name, "settings.json"))
+        self.settings.register(
+            "credentials",
+            defaults={"apiKeyEnv": "FAKE_LLM_API_KEY"},
+            secrets=[],
+        )
+        provider = LocalCredentialProvider(
+            filename=os.path.join(self._tmp.name, "credentials.json"))
+        install_credentials(self.ctx, provider)
+        self.adapter = FakeLlmAdapter()
+
+    def test_catalog_failure_does_not_save(self):
+        saved = []
+
+        def catalog():
+            return {
+                "groups": [],
+                "failures": [{
+                    "id": "deepseek-account",
+                    "name": "deepseek-account",
+                    "message": "boom",
+                }],
+            }
+
+        with self.assertRaises(ModelCatalogFault) as fault:
+            initialize_default_model(
+                ctx=self.ctx,
+                adapter=self.adapter,
+                default_selection=lambda: {"provider": "deepseek-account", "model": "x"},
+                catalog=catalog,
+                save_selection=saved.append,
+            )
+        self.assertEqual(fault.exception.code, "models/provider-models-unavailable")
+        self.assertEqual(saved, [])

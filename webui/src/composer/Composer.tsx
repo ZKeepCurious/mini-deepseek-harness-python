@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import {
+  ComposerPlainEditor,
+  type ComposerEditorHandle,
+} from "./lexical/ComposerPlainEditor";
+import type { ComposerTokenPayload } from "./lexical/tokenNode";
 import type {
   CommandDescriptor,
   ComposerServices,
@@ -23,12 +28,39 @@ import {
   sessionCandidates,
   slashCandidates,
 } from "./triggers";
-import type { MenuCandidate } from "./triggers";
+import type { MenuCandidate, TriggerHit } from "./triggers";
 import { usePreferences } from "../app/usePreferences";
 import { requiresRiskConfirmation, riskCopyFor } from "../app/permissionPresets";
 import { PermissionSelect } from "./PermissionSelect";
 import { PlanChip } from "./PlanChip";
 import { RiskConfirmation } from "../ui/RiskConfirmation";
+import { canResumeQueue } from "../infra/stats";
+import { SlotList } from "../slots/SlotList";
+import { SlotHoc } from "../slots/SlotHoc";
+import type { ComposerFrameSlotContext, ComposerToolbarSlotContext } from "../slots/bootstrap";
+import {
+  captureSubmissionSnapshot,
+  submissionUnchanged,
+  type SubmissionSnapshot,
+} from "./submissionSnapshot";
+import { runWithConcurrencyLimit } from "./fileUploadPool";
+import { inboxMessageRpcIds } from "../wire/control";
+
+const COMPOSER_MENU_LISTBOX_ID = "composer-menu-listbox";
+
+function menuOptionDomId(candidateId: string): string {
+  return `composer-menu-option-${candidateId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+}
+
+function triggerHitsEqual(a: TriggerHit, b: TriggerHit): boolean {
+  return (
+    a.trigger === b.trigger &&
+    a.start === b.start &&
+    a.end === b.end &&
+    a.query === b.query &&
+    a.quoted === b.quoted
+  );
+}
 
 interface Props {
   sessionId: string | null;
@@ -44,6 +76,11 @@ interface Props {
   modelCatalog?: ModelCatalog | null;
   modelSelection?: ModelSelection | null;
   onSelectModel?: (provider: string, model: string) => Promise<string | null>;
+  queueLength?: number;
+  onResumeQueue?: () => void;
+  resumeQueueLabel?: string;
+  /** Live `inbox` control projection for this session. */
+  inbox?: unknown;
 }
 
 interface Selection {
@@ -64,6 +101,14 @@ interface Catalog {
 
 const EMPTY_CATALOG: Catalog = { commands: [], skills: [] };
 const DRAFT_PREFIX = "miniharness.draft:";
+
+type ComposerTestWindow = Window & {
+  __composerTestFill?: (text: string, selection?: Selection) => void;
+  __composerTestWire?: () => string;
+};
+
+const VITEST_RUNTIME =
+  typeof process !== "undefined" && process.env.VITEST === "true";
 
 function draftKey(sessionId: string): string {
   return `${DRAFT_PREFIX}${sessionId}`;
@@ -89,29 +134,6 @@ function saveDraft(sessionId: string | null, text: string, selection: Selection)
   localStorage.setItem(draftKey(sessionId), JSON.stringify({ text, selection }));
 }
 
-function scrollCaretIntoView(el: HTMLTextAreaElement): void {
-  const schedule = typeof requestAnimationFrame === "function"
-    ? requestAnimationFrame
-    : (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0);
-  schedule(() => {
-    const caret = el.selectionStart;
-    if (caret === null || el.value === "") return;
-    const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight) || 21;
-    const before = el.value.slice(0, caret);
-    const line = before.split("\n").length - 1;
-    const top = line * lineHeight;
-    const viewport = el.clientHeight || 0;
-    if (caret === el.value.length) {
-      el.scrollTop = el.scrollHeight;
-      return;
-    }
-    if (top < el.scrollTop) el.scrollTop = top;
-    else if (top + lineHeight > el.scrollTop + viewport) {
-      el.scrollTop = Math.max(0, top + lineHeight - viewport);
-    }
-  });
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -127,8 +149,13 @@ export function Composer({
   modelCatalog = null,
   modelSelection = null,
   onSelectModel,
+  queueLength = 0,
+  onResumeQueue,
+  resumeQueueLabel = "Resume queue",
+  inbox,
 }: Props) {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<ComposerEditorHandle | null>(null);
+  const draftSeed = useMemo(() => loadDraft(sessionId), [sessionId]);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const savedSelection = useRef<Selection>({ start: 0, end: 0 });
@@ -147,14 +174,57 @@ export function Composer({
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuLoading, setMenuLoading] = useState(false);
   const [attachments, setAttachments] = useState<AttachmentChip[]>([]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const pendingSubmitRef = useRef<{
+    requestId: string;
+    snap: SubmissionSnapshot;
+  } | null>(null);
   const { preferences, update: updatePreferences } = usePreferences();
   const busyMode: PromptMode = preferences.busyEnter === "steer" ? "steer" : "queue";
   const [submitting, setSubmitting] = useState(false);
+  const [imeComposing, setImeComposing] = useState(false);
+  const [menuDismissed, setMenuDismissed] = useState<TriggerHit | null>(null);
+  const [plusSlashAnchor, setPlusSlashAnchor] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [permissionConfirm, setPermissionConfirm] = useState<string | null>(null);
   const [permissionAcknowledged, setPermissionAcknowledged] = useState(false);
 
   const hit = useMemo(() => detectTrigger(draft, caret), [draft, caret]);
+  const plusSlashHit = useMemo((): TriggerHit | null => {
+    if (plusSlashAnchor === null) return null;
+    const start = Math.max(0, Math.min(plusSlashAnchor, draft.length));
+    const end = Math.max(start, Math.min(caret, draft.length));
+    return {
+      trigger: "/",
+      query: draft.slice(start, end),
+      quoted: false,
+      start,
+      end,
+    };
+  }, [plusSlashAnchor, caret, draft]);
+  const insertHit = plusSlashHit ?? hit;
+  const menuHit = useMemo(() => {
+    const active = plusSlashHit ?? hit;
+    if (active === null) return null;
+    if (active.trigger !== "/" && active.trigger !== "@") return null;
+    if (menuDismissed !== null && triggerHitsEqual(menuDismissed, active)) return null;
+    return active;
+  }, [hit, menuDismissed, plusSlashHit]);
+
+  useEffect(() => {
+    if (menuDismissed === null) return;
+    const active = plusSlashHit ?? hit;
+    if (active === null || !triggerHitsEqual(menuDismissed, active)) {
+      setMenuDismissed(null);
+    }
+  }, [hit, menuDismissed, plusSlashHit]);
+
+  useEffect(() => {
+    if (hit?.trigger === "/") setPlusSlashAnchor(null);
+  }, [hit]);
   const permissionHit = useMemo(
     () =>
       sessionId === null || permissionCatalog === null
@@ -212,10 +282,37 @@ export function Composer({
   }, [caret, draft, sessionId]);
 
   useEffect(() => {
-    if (hit === null || hit.trigger !== "/" || sessionId === null || permissionHit !== null) return;
-    setCandidates(slashCandidates(commands, skills, hit.query));
+    if (!VITEST_RUNTIME) return;
+    let cancelled = false;
+    const arm = (): void => {
+      if (cancelled) return;
+      const handle = editorRef.current;
+      if (handle === null) {
+        requestAnimationFrame(arm);
+        return;
+      }
+      (window as ComposerTestWindow).__composerTestFill = (text, selection) => {
+        const end = selection?.end ?? text.length;
+        const start = selection?.start ?? end;
+        handle.setPlainText(text, { start, end });
+      };
+      (window as ComposerTestWindow).__composerTestWire = () => handle.getPlainText();
+    };
+    arm();
+    return () => {
+      cancelled = true;
+      delete (window as ComposerTestWindow).__composerTestFill;
+      delete (window as ComposerTestWindow).__composerTestWire;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (menuHit === null || menuHit.trigger !== "/" || sessionId === null || permissionHit !== null) {
+      return;
+    }
+    setCandidates(slashCandidates(commands, skills, menuHit.query));
     setMenuIndex(0);
-  }, [commands, hit, permissionHit, sessionId, skills]);
+  }, [commands, menuHit, permissionHit, sessionId, skills]);
 
   useEffect(() => {
     if (permissionHit === null) return;
@@ -238,8 +335,8 @@ export function Composer({
   }, [permission, permissionCatalog, permissionHit]);
 
   useEffect(() => {
-    if (hit === null || hit.trigger !== "@" || sessionId === null) {
-      if (hit?.trigger !== "@") setMenuLoading(false);
+    if (menuHit === null || menuHit.trigger !== "@" || sessionId === null) {
+      if (menuHit?.trigger !== "@") setMenuLoading(false);
       return;
     }
     let cancelled = false;
@@ -248,15 +345,15 @@ export function Composer({
       void (async () => {
         try {
           const [files, sessions] = await Promise.all([
-            services.listFileReferences(sessionId, hit.query),
-            services.listSessionReferences(sessionId, hit.query),
+            services.listFileReferences(sessionId, menuHit.query),
+            services.listSessionReferences(sessionId, menuHit.query),
           ]);
           if (cancelled) return;
           setCandidates([
-            ...fileCandidates(files, hit.query),
+            ...fileCandidates(files, menuHit.query),
             ...sessionCandidates(
               sessions.filter((candidate) => candidate.sessionId !== sessionId),
-              hit.query,
+              menuHit.query,
             ),
           ]);
           setMenuIndex(0);
@@ -273,14 +370,14 @@ export function Composer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [hit, services, sessionId]);
+  }, [menuHit, services, sessionId]);
 
   useEffect(() => {
-    if (hit?.trigger !== "@" && hit?.trigger !== "/" && permissionHit === null) {
+    if (menuHit?.trigger !== "@" && menuHit?.trigger !== "/" && permissionHit === null) {
       setCandidates([]);
       setMenuLoading(false);
     }
-  }, [hit, permissionHit]);
+  }, [menuHit, permissionHit]);
 
   useEffect(() => {
     const el = menuRef.current?.querySelector('[aria-selected="true"]');
@@ -291,39 +388,57 @@ export function Composer({
 
   const menuOpen = permissionHit !== null
     ? candidates.length > 0
-    : hit !== null && (menuLoading || candidates.length > 0);
+    : menuHit !== null && (menuLoading || candidates.length > 0);
   const activeIndex = Math.min(menuIndex, Math.max(0, candidates.length - 1));
+  const activeMenuOptionId =
+    menuOpen && candidates[activeIndex] !== undefined
+      ? menuOptionDomId(candidates[activeIndex].id)
+      : undefined;
 
   const focusComposer = () => {
-    const el = textareaRef.current;
-    if (el === null) return;
-    el.focus();
+    const handle = editorRef.current;
+    if (handle === null) return;
     const selection = savedSelection.current;
-    el.setSelectionRange(
-      Math.min(selection.start, el.value.length),
-      Math.min(selection.end, el.value.length),
-    );
+    handle.setPlainText(draft, {
+      start: Math.min(selection.start, draft.length),
+      end: Math.min(selection.end, draft.length),
+    });
+    handle.focus();
   };
 
-  const updateCaret = (el: HTMLTextAreaElement) => {
-    const selection = { start: el.selectionStart, end: el.selectionEnd };
+  const onEditorTextChange = (text: string, caret: number, selection: Selection) => {
     savedSelection.current = selection;
-    setCaret(selection.end);
-    saveDraft(sessionId, el.value, selection);
+    setDraft(text);
+    setCaret(caret);
+    saveDraft(sessionId, text, selection);
+    if (!VITEST_RUNTIME) {
+      const handle = editorRef.current;
+      if (handle !== null) {
+        const schedule =
+          typeof requestAnimationFrame === "function"
+            ? requestAnimationFrame
+            : (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0);
+        schedule(() => handle.scrollCaretIntoView());
+      }
+    }
   };
 
-  const applyInsertion = (insertion: string) => {
-    if (hit === null) return;
-    const next = replaceRange(draft, hit.start, hit.end, insertion);
+  const applyInsertion = (insertion: string, token?: ComposerTokenPayload) => {
+    if (insertHit === null) return;
+    const wire = token?.wire ?? insertion;
+    const next = replaceRange(draft, insertHit.start, insertHit.end, wire);
     setDraft(next.text);
     setCaret(next.caret);
     savedSelection.current = { start: next.caret, end: next.caret };
-    const el = textareaRef.current;
+    const el = editorRef.current;
     if (el !== null) {
-      el.value = next.text;
-      el.setSelectionRange(next.caret, next.caret);
-      el.focus();
-      scrollCaretIntoView(el);
+      const selection = { start: next.caret, end: next.caret };
+      if (token !== undefined) {
+        el.replaceTextRange(insertHit.start, insertHit.end, wire, token);
+      } else {
+        el.setPlainText(next.text, selection);
+      }
+      el.scrollCaretIntoView();
     }
   };
 
@@ -339,20 +454,31 @@ export function Composer({
       void executePermission(candidate.value);
       return;
     }
+    setPlusSlashAnchor(null);
     if (candidate.kind === "command" || candidate.kind === "skill") {
-      applyInsertion(`/${candidate.value} `);
+      const wire = `/${candidate.value} `;
+      applyInsertion(wire, {
+        kind: candidate.kind,
+        wire,
+        label: `/${candidate.value}`,
+      });
       return;
     }
     if (candidate.kind === "file" || candidate.kind === "directory") {
       const mention = formatFileMention(
         { path: candidate.value, kind: candidate.kind },
-        hit?.quoted ?? false,
+        insertHit?.quoted ?? false,
       );
       if (mention === undefined) {
         setError(`路径无法安全引用：${candidate.value}`);
         return;
       }
-      applyInsertion(candidate.kind === "directory" ? mention : `${mention} `);
+      const wire = candidate.kind === "directory" ? mention : `${mention} `;
+      applyInsertion(wire, {
+        kind: candidate.kind,
+        wire,
+        label: candidate.label,
+      });
       return;
     }
     const mention =
@@ -362,7 +488,12 @@ export function Composer({
         label: candidate.label,
         displayTitle: candidate.label,
       });
-    applyInsertion(`${mention} `);
+    const wire = `${mention} `;
+    applyInsertion(wire, {
+      kind: "session",
+      wire,
+      label: candidate.label,
+    });
   };
 
   const clearDraft = () => {
@@ -373,12 +504,27 @@ export function Composer({
     setAttachments([]);
     setCandidates([]);
     setMenuIndex(0);
-    const el = textareaRef.current;
-    if (el !== null) {
-      el.value = "";
-      el.setSelectionRange(0, 0);
-    }
+    editorRef.current?.setPlainText("", { start: 0, end: 0 });
   };
+
+  const clearDraftIfSnapshot = (snap: SubmissionSnapshot): boolean => {
+    if (
+      !submissionUnchanged(snap, draftRef.current, attachmentsRef.current)
+    ) {
+      return false;
+    }
+    clearDraft();
+    return true;
+  };
+
+  useEffect(() => {
+    const pending = pendingSubmitRef.current;
+    if (pending === null || inbox === undefined) return;
+    if (!inboxMessageRpcIds(inbox).has(pending.requestId)) return;
+    if (clearDraftIfSnapshot(pending.snap)) {
+      pendingSubmitRef.current = null;
+    }
+  }, [inbox]);
 
   /** Run one `/permission <preset>` switch through the session command path. */
   const executePermission = async (value: string): Promise<void> => {
@@ -400,12 +546,16 @@ export function Composer({
     permissionConfirm === null ? null : riskCopyFor(permissionConfirm, "session");
 
   const submit = async () => {
-    if (sessionId === null || submitting) return;
+    if (sessionId === null || submitting || imeComposing || pendingSubmitRef.current !== null) {
+      return;
+    }
     const text = draft.trim();
     if (text === "" && attachments.length === 0) return;
     if (attachments.some((attachment) => attachment.receiptId === null)) return;
+    const submissionSnap = captureSubmissionSnapshot(text, attachments);
     setError(null);
     setSubmitting(true);
+    let promptRequestId: string | null = null;
     try {
       const catalog = text.startsWith("/") ? await loadCatalogs() : EMPTY_CATALOG;
       const files: PromptPart[] = attachments.map((attachment) => ({
@@ -427,22 +577,36 @@ export function Composer({
             if (execution !== null) {
               if (execution.result.kind === "error") {
                 setError(execution.result.text ?? "命令执行失败");
+                return;
               }
-              clearDraft();
+              clearDraftIfSnapshot(submissionSnap);
               return;
             }
           } else if (skill !== undefined && command === undefined) {
-            await services.sendPrompt(sessionId, content, mode);
-            clearDraft();
+            promptRequestId = crypto.randomUUID();
+            pendingSubmitRef.current = { requestId: promptRequestId, snap: submissionSnap };
+            await services.sendPrompt(sessionId, content, mode, {
+              requestId: promptRequestId,
+            });
+            clearDraftIfSnapshot(submissionSnap);
             return;
           }
         }
       }
-      await services.sendPrompt(sessionId, content, mode);
-      clearDraft();
+      promptRequestId = crypto.randomUUID();
+      pendingSubmitRef.current = { requestId: promptRequestId, snap: submissionSnap };
+      await services.sendPrompt(sessionId, content, mode, { requestId: promptRequestId });
+      clearDraftIfSnapshot(submissionSnap);
     } catch (cause) {
+      pendingSubmitRef.current = null;
       setError(errorMessage(cause));
     } finally {
+      if (
+        promptRequestId !== null &&
+        pendingSubmitRef.current?.requestId === promptRequestId
+      ) {
+        pendingSubmitRef.current = null;
+      }
       setSubmitting(false);
     }
   };
@@ -450,33 +614,51 @@ export function Composer({
   const upload = async (files: FileList) => {
     if (sessionId === null) return;
     setError(null);
-    for (const file of Array.from(files)) {
-      const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setAttachments((current) => [...current, { key, name: file.name, receiptId: null }]);
-      try {
-        const uploaded = await services.uploadFile(sessionId, file);
-        setAttachments((current) =>
-          current.map((attachment) =>
-            attachment.key === key
-              ? { ...attachment, receiptId: uploaded.receiptId }
-              : attachment,
-          ),
-        );
-      } catch (cause) {
-        setAttachments((current) => current.filter((attachment) => attachment.key !== key));
-        setError(errorMessage(cause));
-      }
-    }
+    const list = Array.from(files);
+    const staged = list.map((file) => ({
+      file,
+      key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      name: file.name,
+    }));
+    setAttachments((current) => [
+      ...current,
+      ...staged.map((item) => ({ key: item.key, name: item.name, receiptId: null })),
+    ]);
+    const uploadSessionId = sessionId;
+    await runWithConcurrencyLimit(
+      staged,
+      preferences.maxConcurrentFileUploads,
+      async (item) => {
+        try {
+          const uploaded = await services.uploadFile(uploadSessionId, item.file);
+          setAttachments((current) =>
+            current.map((attachment) =>
+              attachment.key === item.key
+                ? { ...attachment, receiptId: uploaded.receiptId }
+                : attachment,
+            ),
+          );
+        } catch (cause) {
+          setAttachments((current) => current.filter((attachment) => attachment.key !== item.key));
+          setError(errorMessage(cause));
+        }
+      },
+    );
   };
 
   const disabled = sessionId === null;
+  const composerFrameContext = useMemo(
+    (): ComposerFrameSlotContext => ({ sessionId, disabled }),
+    [sessionId, disabled],
+  );
+  const editorLocked = disabled || submitting;
   const placeholder = disabled
     ? "先选择或新建会话"
     : running && busyMode === "steer"
       ? "输入插话，Enter 立即发送…"
       : "Message or run a task, / commands, @ files or sessions";
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (menuOpen) {
       if (event.key === "ArrowDown") {
@@ -491,8 +673,16 @@ export function Composer({
         );
         return;
       }
+      if (event.key === "Tab" && event.shiftKey) {
+        event.preventDefault();
+        const active = plusSlashHit ?? hit;
+        if (active !== null) setMenuDismissed(active);
+        setPlusSlashAnchor(null);
+        setCandidates([]);
+        setMenuLoading(false);
+        return;
+      }
       if (event.key === "Enter" || event.key === "Tab") {
-        if (event.key === "Tab" && event.shiftKey) return;
         const candidate = candidates[activeIndex];
         if (candidate !== undefined) {
           event.preventDefault();
@@ -502,10 +692,29 @@ export function Composer({
       }
       if (event.key === "Escape") {
         event.preventDefault();
+        const active = plusSlashHit ?? hit;
+        if (active !== null) setMenuDismissed(active);
+        setPlusSlashAnchor(null);
         setCandidates([]);
         setMenuLoading(false);
         return;
       }
+    }
+    if (
+      event.key === "+" &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !disabled
+    ) {
+      event.preventDefault();
+      setPlusSlashAnchor(caret);
+      setMenuDismissed(null);
+      setCandidates(slashCandidates(commands, skills, ""));
+      setMenuIndex(0);
+      if (sessionId !== null) void loadCatalogs();
+      return;
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -518,7 +727,9 @@ export function Composer({
       className="composer"
       onMouseDown={(event) => {
         const target = event.target as Element;
-        if (target.closest("button, input, textarea, a, label, .composer-menu") !== null) return;
+        if (target.closest("button, input, textarea, a, label, .composer-menu, .composer-input") !== null) {
+          return;
+        }
         event.preventDefault();
         focusComposer();
       }}
@@ -526,6 +737,7 @@ export function Composer({
       {menuOpen && (
         <div
           className="composer-menu"
+          id={COMPOSER_MENU_LISTBOX_ID}
           role="listbox"
           aria-label={permissionHit !== null ? "/permission 匹配项" : "Trigger suggestions"}
           ref={menuRef}
@@ -543,6 +755,7 @@ export function Composer({
                 {first && <div className="composer-menu-group">{candidate.group}</div>}
                 <button
                   type="button"
+                  id={menuOptionDomId(candidate.id)}
                   role="option"
                   aria-selected={selected}
                   aria-current={candidate.active === true ? "true" : undefined}
@@ -565,7 +778,8 @@ export function Composer({
         </div>
       )}
 
-      <div className="composer-card">
+      <SlotHoc name="conversation.composer.frame" context={composerFrameContext}>
+        <div className="composer-card">
         {attachments.length > 0 && (
           <div className="composer-attachments">
             {attachments.map((attachment) => (
@@ -595,35 +809,35 @@ export function Composer({
             {error}
           </div>
         )}
-        <textarea
-          ref={textareaRef}
-          className="composer-input"
-          aria-label="Message or run a task, / commands, @ files or sessions"
+        <ComposerPlainEditor
+          ref={editorRef}
+          sessionKey={sessionId ?? "none"}
+          disabled={editorLocked}
           placeholder={placeholder}
-          rows={1}
-          value={draft}
-          disabled={disabled}
-          onChange={(event) => {
-            const el = event.currentTarget;
-            setDraft(el.value);
-            updateCaret(el);
-            scrollCaretIntoView(el);
-          }}
-          onSelect={(event) => updateCaret(event.currentTarget)}
-          onKeyUp={(event) => updateCaret(event.currentTarget)}
-          onMouseUp={(event) => updateCaret(event.currentTarget)}
+          ariaLabel="Message or run a task, / commands, @ files or sessions"
+          initialText={draftSeed.text}
+          initialSelection={draftSeed.selection}
+          onTextChange={onEditorTextChange}
           onKeyDown={onKeyDown}
           onBlur={() => saveDraft(sessionId, draft, savedSelection.current)}
-          onFocus={(event) => {
-            const length = event.currentTarget.value.length;
-            if (length > 0 && savedSelection.current.start === 0 && savedSelection.current.end === 0) {
+          onComposingChange={setImeComposing}
+          ariaBusy={submitting}
+          ariaExpanded={menuOpen}
+          ariaControls={menuOpen ? COMPOSER_MENU_LISTBOX_ID : undefined}
+          ariaActiveDescendant={activeMenuOptionId}
+          onFocus={() => {
+            const length = draft.length;
+            if (
+              length > 0 &&
+              savedSelection.current.start === 0 &&
+              savedSelection.current.end === 0
+            ) {
               savedSelection.current = { start: length, end: length };
             }
-            const selection = savedSelection.current;
-            event.currentTarget.setSelectionRange(
-              Math.min(selection.start, length),
-              Math.min(selection.end, length),
-            );
+            editorRef.current?.setPlainText(draft, {
+              start: Math.min(savedSelection.current.start, length),
+              end: Math.min(savedSelection.current.end, length),
+            });
           }}
           style={{ maxHeight: "calc(14 * 1.5em + 20px)", overflowY: "auto" }}
         />
@@ -656,15 +870,26 @@ export function Composer({
               if (files !== null) void upload(files);
             }}
           />
-          <button
-            type="button"
-            className="btn small ghost"
-            disabled={disabled}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Add files or run commands
-          </button>
+          <SlotList<ComposerToolbarSlotContext>
+            name="conversation.composer.toolbar"
+            className="composer-toolbar-slots"
+            context={{
+              disabled,
+              openFilePicker: () => fileInputRef.current?.click(),
+            }}
+          />
           <span className="spacer" />
+          {!running &&
+            onResumeQueue !== undefined &&
+            canResumeQueue({
+              running,
+              draftEmpty: draft.trim() === "" && attachments.length === 0,
+              queueLength,
+            }) && (
+            <button type="button" className="btn small" onClick={onResumeQueue}>
+              {resumeQueueLabel}
+            </button>
+          )}
           {running && (
             <div className="composer-mode" role="group" aria-label="Busy Enter mode">
               <button
@@ -689,15 +914,23 @@ export function Composer({
             disabled={
               disabled ||
               submitting ||
+              imeComposing ||
               attachments.some((attachment) => attachment.receiptId === null) ||
               (draft.trim() === "" && attachments.length === 0)
             }
             onClick={() => void submit()}
           >
-            {running ? (busyMode === "steer" ? "插话" : "排队") : "发送"}
+            {submitting
+              ? "发送中…"
+              : running
+                ? busyMode === "steer"
+                  ? "插话"
+                  : "排队"
+                : "发送"}
           </button>
         </div>
-      </div>
+        </div>
+      </SlotHoc>
 
       {permissionConfirm !== null && permissionRisk !== null && (
         <RiskConfirmation

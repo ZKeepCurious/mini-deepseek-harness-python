@@ -129,6 +129,7 @@ export interface UseBackend {
   selectSession: (id: string) => void;
   sendPrompt: (text: string) => Promise<void>;
   updateQueue: (itemId: string, action: Record<string, unknown>) => Promise<void>;
+  resumeQueue: () => Promise<void>;
   askApproval: (approval: PendingApproval, outcome: ApprovalOutcome) => Promise<void>;
   answerQuestion: (question: PendingQuestion, answer: QuestionAnswer) => Promise<void>;
   dismissQuestion: (question: PendingQuestion) => Promise<void>;
@@ -768,6 +769,15 @@ export function useBackend(): UseBackend {
     }
   }, [selected]);
 
+  const resumeQueue = useCallback(async () => {
+    if (!selected) return;
+    try {
+      await rpc("session/resumeQueue", { sessionId: selected });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [selected]);
+
   const askApproval = useCallback(
     async (approval: PendingApproval, outcome: ApprovalOutcome) => {
       const events = eventsRef.current;
@@ -962,6 +972,7 @@ export function useBackend(): UseBackend {
       selectSession,
       sendPrompt,
       updateQueue,
+      resumeQueue,
       askApproval,
       answerQuestion,
       dismissQuestion,
@@ -983,7 +994,7 @@ export function useBackend(): UseBackend {
     ready, host, connected, sessions, error, selected, trajectory, liveTrajectory, running,
     historyHasMore, approvals, questions, workspaces, terminal, workspace, openStream, refresh,
     createSession, forkSession, archiveSession, unarchiveSession, selectSession, sendPrompt,
-    updateQueue, askApproval, answerQuestion, dismissQuestion, revealQuestion, takeTimeQuestion,
+    updateQueue, resumeQueue, askApproval, answerQuestion, dismissQuestion, revealQuestion, takeTimeQuestion,
     holdQuestionFocus, releaseQuestionFocus, engageQuestion, cancelSession, killJob,
     loadEarlierHistory, previewJobOutput, passiveState, remoteAccessOwner, canAccess, onEmit,
   ]);

@@ -80,10 +80,13 @@ class StagedFileUploads(Service):
         ]
 
     def stage(self, session_id: str, file: Any) -> dict:
-        """为接收会话签收一个已落盘文件，返回 `{receiptId, file}`。"""
+        """为接收会话签收一个已落盘附件，返回 `{receiptId, file|image}`。"""
         receipt_id = str(uuid.uuid4())
         self._staged.setdefault(session_id, {})[receipt_id] = _StagedUpload(file)
-        return {"receiptId": receipt_id, "file": file.to_dict()}
+        payload = file.to_dict()
+        if hasattr(file, "width") and hasattr(file, "mediaType"):
+            return {"receiptId": receipt_id, "image": payload}
+        return {"receiptId": receipt_id, "file": payload}
 
     def resolve(self, session_id: str, receipt_id: str) -> Any | None:
         """会话内 receipt → 持久文件引用；未知/外会话 → None。"""

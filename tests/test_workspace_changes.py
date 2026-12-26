@@ -12,7 +12,8 @@ from miniharness.core.scope import Context
 from miniharness.core.session import Session
 from miniharness.core.tools import ToolExec
 from miniharness.fs import install_local_fs
-from miniharness.workspace_changes import install_workspace_changes
+from miniharness.workspace_changes import DEFAULT_CONFIG, install_workspace_changes
+from miniharness.workspace_changes.git import GitRunner
 from miniharness.workspace_changes.capture import capture_file, same_capture
 from miniharness.workspace_changes.compare import compare_text
 
@@ -319,6 +320,24 @@ class RecorderTest(unittest.TestCase):
             self.assertNotIn(delegated.session_id, service._recorders)
 
         self._run(scenario)
+
+
+class WorkspaceChangesConfigTest(unittest.TestCase):
+    def test_git_timeout_default_is_3000ms(self):
+        self.assertEqual(DEFAULT_CONFIG["timeoutMs"], 3_000)
+
+    def test_git_runner_overrides_hooks_and_fsmonitor(self):
+        if GIT is None:
+            self.skipTest("git not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(
+                [GIT, "init"], cwd=tmp, check=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            runner = GitRunner(GIT, timeout_ms=3_000, output_max_bytes=65_536)
+            hooks = runner.run(["config", "--get", "core.hooksPath"], cwd=tmp)
+            self.assertEqual(hooks["stdout"].decode().strip(), "/dev/null")
+            monitor = runner.run(["config", "--get", "core.fsmonitor"], cwd=tmp)
+            self.assertEqual(monitor["stdout"].decode().strip(), "false")
 
 
 if __name__ == "__main__":

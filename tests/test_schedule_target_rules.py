@@ -4,7 +4,7 @@ import tempfile
 import time
 import unittest
 
-from miniharness.core.agent_loop.agent import AgentLoop
+from miniharness.core.agent_loop.factory import install_agent_loop_factory
 from miniharness.core.agents import install_agents
 from miniharness.core.scope import Context
 from miniharness.core.session_store import install_sessions
@@ -44,9 +44,8 @@ class ScheduleTargetRulesTests(unittest.IsolatedAsyncioTestCase):
         install_storage(self.ctx, os.path.join(self._tmp.name, "storage"))
         install_workspaces(self.ctx, root=self._home.name)
         tools = ToolRegistry(self.ctx)
-        from miniharness.core.session import Session
-
-        AgentLoop(Session("root"), FakeLlmAdapter(final_text="ok"), tools, self.ctx).publish()
+        install_agent_loop_factory(self.ctx, FakeLlmAdapter(final_text="ok"), tools)
+        self.ctx.get("agents").create({"sessionId": "root"})
         self.service = install_schedule(self.ctx)
         self.workspace = self.ctx.get("workspaces").create_now(self.project)
 

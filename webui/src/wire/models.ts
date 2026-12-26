@@ -37,12 +37,21 @@ export interface ModelCatalogFailure {
   message: string;
 }
 
+export interface AuxiliarySlot {
+  id: string;
+  settingsNs: string;
+  label?: { en?: string; zh?: string; [locale: string]: string | undefined };
+  defaultModel: string;
+  defaultEffort: string;
+  notice?: string;
+}
+
 export interface ModelCatalog {
   default: ModelSelection;
   routableProviders: string[];
   groups: ModelCatalogGroup[];
   failures: ModelCatalogFailure[];
-  auxiliarySlots?: unknown;
+  auxiliarySlots?: AuxiliarySlot[];
   auxiliaryAutomatic?: unknown;
 }
 

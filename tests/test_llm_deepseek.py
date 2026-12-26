@@ -213,6 +213,44 @@ class TranslateTest(unittest.TestCase):
             _run(_text_stream(stop_reason='pause_turn'))
         self.assertEqual(cm.exception.code, 'MALFORMED_RESPONSE')
 
+    def test_refusal_yields_usage_then_content_refused(self):
+        from miniharness.llm.protocol import CONTENT_REFUSED
+        lines = (
+            _message_start({'input_tokens': 11, 'output_tokens': 3})
+            + _start(0, {'type': 'text', 'text': ''})
+            + _delta(0, {'type': 'text_delta', 'text': 'no'})
+            + _stop(0)
+            + _frame('message_delta', {
+                'type': 'message_delta',
+                'delta': {
+                    'stop_reason': 'refusal',
+                    'stop_details': {'explanation': 'safety'},
+                },
+                'usage': {'output_tokens': 4},
+            })
+            + _message_stop()
+        )
+        collected = []
+
+        async def _drain():
+            adapter = DeepSeekAdapter(api_key='sk-test')
+            try:
+                async for chunk in adapter._parse_sse(_alines(lines), None):
+                    collected.append(chunk)
+            except LlmFailure as error:
+                return error
+            return None
+
+        error = asyncio.run(_drain())
+        self.assertIsNotNone(error)
+        self.assertEqual(error.code, CONTENT_REFUSED)
+        self.assertIn('safety', str(error))
+        types = [c['type'] if isinstance(c, dict) else c.type for c in collected]
+        self.assertIn('usage', types)
+        usage = next(c for c in collected if (c['type'] if isinstance(c, dict) else c.type) == 'usage')
+        payload = usage['usage'] if isinstance(usage, dict) else usage.usage
+        self.assertGreaterEqual(payload['inputTokens'], 11)
+
     def test_delta_without_open_block_rejected(self):
         with self.assertRaises(LlmFailure) as cm:
             _run(_message_start() + _delta(0, {'type': 'text_delta', 'text': 'x'}))

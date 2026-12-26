@@ -41,6 +41,7 @@ from .content import (
 )
 from .protocol import (
     AUTH,
+    CONTENT_REFUSED,
     CONTEXT_WINDOW_EXCEEDED,
     EMPTY_RESPONSE,
     INVALID_REQUEST,
@@ -743,6 +744,17 @@ def _delta_chunk(block: dict, raw: Any) -> StreamChunk | None:
     return None
 
 
+def _refusal(details: Any) -> LlmFailure:
+    explanation = None
+    if isinstance(details, dict):
+        explanation = details.get("explanation")
+    suffix = f": {explanation}" if isinstance(explanation, str) and explanation else ""
+    return LlmFailure(
+        CONTENT_REFUSED,
+        f"DeepSeek refused to answer under its content safety review{suffix}",
+    )
+
+
 def _stop_reason(raw: Any) -> dict:
     if raw in ("end_turn", "stop_sequence"):
         return {"kind": "stop"}
@@ -770,6 +782,7 @@ async def translate(events) -> "Any":
     usage: dict = {"inputTokens": 0, "outputTokens": 0}
     started = False
     reason: dict | None = None
+    refused: LlmFailure | None = None
     async for event in events:
         event_type = event["type"]
         if event_type == "message_start":
@@ -817,11 +830,19 @@ async def translate(events) -> "Any":
                                   block=dict(block["content"]))
         elif event_type == "message_delta":
             delta = _object(event.get("delta"))
-            if delta.get("stop_reason") is not None:
+            if delta.get("stop_reason") == "refusal":
+                refused = _refusal(delta.get("stop_details"))
+            elif delta.get("stop_reason") is not None:
                 reason = _stop_reason(delta["stop_reason"])
             if event.get("usage") is not None:
                 _update_usage(usage, event["usage"])
         else:  # message_stop
+            usage["totalTokens"] = (usage["inputTokens"] + usage["outputTokens"]
+                                    + usage.get("cacheReadTokens", 0)
+                                    + usage.get("cacheWriteTokens", 0))
+            if refused is not None:
+                yield StreamChunk("usage", usage=dict(usage))
+                raise refused
             if reason is None or any(not block["closed"] for block in blocks.values()):
                 _malformed("message_stop without settled blocks and stop reason")
             if len(blocks) == 0 and reason["kind"] == "stop":

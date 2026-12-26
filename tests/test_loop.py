@@ -644,10 +644,13 @@ class CancelPrefixFinalizeTest(unittest.TestCase):
         session, loop = self._make(adapter)
 
         def on_error(payload, nxt):
+            reason = payload.get("reason") or {}
+            if reason.get("kind") not in ("error", "aborted"):
+                return nxt() if nxt is not None else None
             loop.cancel()
             return {"kind": "retry"}
 
-        loop.ctx.on("agent/request-error", on_error)
+        loop.ctx.on("agent/request-finish", on_error)
         loop.followup("会失败吗")
         self.assertEqual(len(self._messages(session)), 0)
         end = [e for e in session.events if e["type"] == "turn/end"][-1]
@@ -668,9 +671,12 @@ class CancelPrefixFinalizeTest(unittest.TestCase):
         session, loop = self._make(adapter)
 
         def on_error(payload, nxt):
+            reason = payload.get("reason") or {}
+            if reason.get("kind") not in ("error", "aborted"):
+                return nxt() if nxt is not None else None
             return {"kind": "retry"}
 
-        loop.ctx.on("agent/request-error", on_error)
+        loop.ctx.on("agent/request-finish", on_error)
         loop.followup("重试一次")
         msgs = self._messages(session)
         self.assertEqual(len(msgs), 1)

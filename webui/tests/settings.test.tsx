@@ -15,6 +15,9 @@ import { usePreferences } from "../src/app/usePreferences";
 import { resetPreferencesForTests } from "../src/app/uiPreferences";
 import type { EmitSubscribe } from "../src/app/useBackend";
 import { SettingsDialog } from "../src/ui/SettingsDialog";
+import { OnboardingWizard } from "../src/ui/OnboardingWizard";
+import type { UseAccount } from "../src/app/useAccount";
+import type { PluginInfo } from "../src/wire/pluginManager";
 import {
   RpcFailure,
   describeCredentials,
@@ -111,6 +114,7 @@ class FakeServer {
   calls: WireCall[] = [];
   namespaces: SettingsNamespaceView[];
   catalog: PermissionCatalog = structuredClone(CATALOG);
+  plugins: PluginInfo[] = [];
   conflicts = new Map<string, { expected?: number; actual: number }>();
   private readonly listeners = new Map<string, Set<(args: unknown[]) => void>>();
 
@@ -161,6 +165,28 @@ class FakeServer {
         });
       case "credentials/describe":
         return ok(body.rpcId, { deepseek: { configured: false, writable: true } });
+      case "pluginManager/listPlugins":
+        return ok(body.rpcId, this.plugins);
+      case "pluginManager/inspect": {
+        const spec = String(body.payload.args.spec ?? "");
+        if (spec.startsWith("npm:") || spec.startsWith("git:") || spec.startsWith("tarball:")) {
+          return ok(body.rpcId, {
+            status: "refused",
+            problem: "not-a-bundle",
+            reason: "mini installs Python modules via path:<dir> or python:<module>",
+          });
+        }
+        return ok(body.rpcId, {
+          status: "accepted",
+          kind: "path",
+          name: "path-greeter",
+          version: "1.0.0",
+          bundle: true,
+          registry: null,
+        });
+      }
+      case "pluginMarket/listIndexes":
+        return ok(body.rpcId, []);
       default:
         return fail(body.rpcId, {
           code: "gateway/error",
@@ -286,13 +312,13 @@ describe("SettingsDialog shell", () => {
 
     const dialog = screen.getByRole("dialog", { name: "设置" });
     const nav = screen.getAllByRole("button").filter((button) =>
-      ["常规", "内置插件", "模型", "Agent 预设"].includes(button.textContent ?? ""),
+      ["常规", "插件", "模型", "Agent 预设"].includes(button.textContent ?? ""),
     );
     expect(nav.map((button) => button.textContent)).toEqual([
       "常规",
       "模型",
       "Agent 预设",
-      "内置插件",
+      "插件",
     ]);
     expect(screen.getByText("当前版本：0.1.0")).toBeTruthy();
     expect(screen.getByRole("button", { name: "打开配置文件" })).toBeTruthy();
@@ -421,7 +447,7 @@ describe("SettingsDialog plugin namespaces", () => {
   it("renders value-typed fields and writes path ops fenced by the read revision", async () => {
     const server = new FakeServer(fixtures());
     await openSettings(server);
-    fireEvent.click(screen.getByRole("button", { name: "内置插件" }));
+    fireEvent.click(screen.getByRole("button", { name: "插件" }));
 
     fireEvent.click(namespaceCard("permission-presets"));
     const presets = screen.getByLabelText("presets") as HTMLTextAreaElement;
@@ -473,7 +499,7 @@ describe("SettingsDialog plugin namespaces", () => {
   it("never receives a stored secret and clears it through an unset op", async () => {
     const server = new FakeServer(fixtures());
     await openSettings(server);
-    fireEvent.click(screen.getByRole("button", { name: "内置插件" }));
+    fireEvent.click(screen.getByRole("button", { name: "插件" }));
     fireEvent.click(namespaceCard("deepseek-account"));
 
     const secret = screen.getByLabelText("apiKey") as HTMLInputElement;
@@ -514,7 +540,7 @@ describe("SettingsDialog plugin namespaces", () => {
   it("refreshes when another client reports a document update", async () => {
     const server = new FakeServer(fixtures());
     await openSettings(server);
-    fireEvent.click(screen.getByRole("button", { name: "内置插件" }));
+    fireEvent.click(screen.getByRole("button", { name: "插件" }));
     expect(screen.getByText("r7")).toBeTruthy();
     const before = server.calls.filter((call) => call.method === "settings/describe").length;
 
@@ -646,5 +672,72 @@ describe("settings and credentials wire", () => {
       settingsConflictOf(new RpcFailure({ code: "settings/rejected", message: "boom" })),
     ).toBeNull();
     expect(settingsConflictOf(new Error("boom"))).toBeNull();
+  });
+});
+
+describe("SettingsDialog plugins dual-pane", () => {
+  it("splits managed and discovered rows and refuses npm inspect", async () => {
+    const server = new FakeServer(fixtures());
+    server.plugins = [
+      {
+        entryId: "include:greeter",
+        moduleName: "miniharness.example_plugins",
+        enabled: true,
+        patchId: "greeter",
+      },
+      {
+        entryId: "include",
+        moduleName: "cordis:include",
+        enabled: true,
+        readOnlyReason: "unaddressable",
+      },
+    ];
+    await openSettings(server);
+    fireEvent.click(screen.getByRole("button", { name: "插件" }));
+    expect(await screen.findByText("已管理")).toBeTruthy();
+    expect(screen.getByText("greeter")).toBeTruthy();
+    expect(screen.getByText("unaddressable")).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(/path:\/abs\/plugin/u), {
+      target: { value: "npm:@scope/demo" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "预检" }));
+    const banner = await screen.findByRole("status");
+    expect(banner.textContent).toContain("not-a-bundle");
+  });
+});
+
+describe("OnboardingWizard", () => {
+  const account = {
+    view: null,
+    loginFailed: false,
+    start: vi.fn(async () => undefined),
+  } as unknown as UseAccount;
+
+  it("hides when a provider is already available", () => {
+    render(
+      <OnboardingWizard
+        account={account}
+        hasProvider
+        onOpenModels={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("dialog", { name: "首次设置" })).toBeNull();
+  });
+
+  it("opens the models section from the API key path and records dismissal", () => {
+    const onOpenModels = vi.fn();
+    render(
+      <OnboardingWizard
+        account={account}
+        hasProvider={false}
+        onOpenModels={onOpenModels}
+        onDismiss={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "配置 API 密钥" }));
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("miniharness.onboarding.dismissed")).toBe("1");
   });
 });

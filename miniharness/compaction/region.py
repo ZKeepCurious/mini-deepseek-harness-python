@@ -20,6 +20,8 @@ import uuid
 from typing import Any
 
 from ..core.session import create_message, derive_event_message
+from ..llm.token_meter import estimate_message
+from .recent_messages import recent_messages
 from .summarizer import frame_summary, summarize_with_adapter
 
 __all__ = ["compact_surface_region", "inspect_compaction_entry_state", "select_compactable_range"]
@@ -60,14 +62,44 @@ def _recover_summary_error(agent, session, source_event_seqs, error, signal) -> 
                               base=lambda _payload: False))
 
 
-def select_compactable_range(session, measurement: dict, retain_tokens: int):
+def _is_assistant_reply(session, event) -> bool:
+    return event["type"] == "assistant/message" and derive_event_message(event) is not None
+
+
+def _is_compact_checkpoint(event) -> bool:
+    if event["type"] != "user/message":
+        return False
+    source = (event.get("data") or {}).get("source") or {}
+    return source.get("kind") == "compact-checkpoint"
+
+
+def _unread_step_index(session, surface_nodes: list) -> int | None:
+    events = session.events
+    assistant_idx = None
+    result_idx = None
+    for index in range(len(surface_nodes) - 1, -1, -1):
+        event = events[surface_nodes[index]["seq"]]
+        if assistant_idx is None and _is_assistant_reply(session, event):
+            assistant_idx = index
+        if result_idx is None and event["type"] == "tool/result":
+            result_idx = index
+        if assistant_idx is not None and result_idx is not None:
+            break
+    if assistant_idx is None or result_idx is None or result_idx < assistant_idx:
+        return None
+    balance = _balance(session)
+    if not balance[result_idx + 1]:
+        return None
+    return assistant_idx
+
+
+def select_compactable_range(session, measurement: dict, retain_tokens: int,
+                             keep_unread: bool = True):
     """从头锚定的可压缩区间：保留定价的近期尾部，不切散工具调用/结果对。
 
-    V3（上游 region.ts selectCompactableRange）：system 头节点**永不入区间**
-    ——surface node 0 是 system/message 时起点移到首个非 system 节点（node 0
-    无 system 头则从 0 起）；keepFrom 与平衡回退都不越过该起点。
-
-    返回 {start, end}（当前 surface 上首/末被遮蔽节点的 seq），无安全区间返回 None。
+    V3（上游 region.ts selectCompactableRange）：system 头节点**永不入区间**。
+    keep_unread=True（压力路径）时，尚未被后续助手消息读过的工具结果留在检查点之后。
+    返回 {start, end, tokens}，无安全区间返回 None。
     """
     priced = measurement["nodes"]
     if not priced:
@@ -81,28 +113,56 @@ def select_compactable_range(session, measurement: dict, retain_tokens: int):
     if surface_nodes and surface_nodes[0]["type"] == "system/message":
         first_idx = 1
 
-    accumulated = 0
-    keep_from = len(priced)
-    for index in range(len(priced) - 1, -1, -1):
-        accumulated += priced[index]["tokens"]
-        keep_from = index
-        if accumulated >= retain_tokens:
-            break
-    if keep_from <= first_idx:
-        return None
+    unread_idx = _unread_step_index(session, surface_nodes) if keep_unread else None
+    unread_cap = unread_idx if unread_idx is not None else len(surface_nodes)
+    keep_from = len(surface_nodes)
+    retained = 0
+    while keep_from > first_idx and (keep_from > unread_cap or retained < retain_tokens):
+        keep_from -= 1
+        retained += priced[keep_from]["tokens"]
     balance = _balance(session)
     while keep_from > first_idx:
-        if balance[keep_from]:
+        seq = surface_nodes[keep_from - 1]["seq"]
+        event = session.events[seq]
+        answered = (
+            _is_assistant_reply(session, event)
+            or event["type"] == "tool/result"
+            or (keep_from == unread_idx and not _is_compact_checkpoint(event))
+        )
+        if answered and balance[keep_from]:
             break
         keep_from -= 1
     if keep_from <= first_idx:
         return None
+    tokens = sum(node["tokens"] for node in priced[first_idx:keep_from])
     return {"start": surface_nodes[first_idx]["seq"],
-            "end": surface_nodes[keep_from - 1]["seq"]}
+            "end": surface_nodes[keep_from - 1]["seq"],
+            "tokens": tokens}
+
+
+def _quote_options(config: dict, spec: dict | None) -> dict:
+    source = spec if spec is not None else config
+    quote_tokens = source.get("quoteTokens", 0)
+    if source.get("retainTail"):
+        quote_tokens = 0
+    return {
+        "quoteTokens": quote_tokens,
+        "quoteBeforeSummary": bool(source.get("quoteBeforeSummary")),
+        "includeFailedToolCalls": bool(source.get("includeFailedToolCalls")),
+        "summaryToolResultLimits": source.get("summaryToolResultLimits") or {
+            "thresholdChars": 2048, "headChars": 1536, "tailChars": 448,
+        },
+        "checkpointLimitTokens": source.get("checkpointLimitTokens"),
+    }
+
+
+def _file_text(ref: dict) -> str:
+    name = ref.get("name")
+    return "[file]" if not name else f"[file: {name}]"
 
 
 async def compact_surface_region(session, meter, agent, config: dict, start: int, end: int,
-                                 signal: Any = None) -> dict:
+                                 signal: Any = None, spec: dict | None = None) -> dict:
     """在一个选定 surface 区间上跑完整压缩事务（start/end 为当前 surface 上的 seq）。
 
     返回压缩结果 {compactionId, startSeq, summarySeq, endSeq, summary,
@@ -134,6 +194,7 @@ async def compact_surface_region(session, meter, agent, config: dict, start: int
                 n["seq"] != c["seq"] for n, c in zip(selected, current)):
             raise ValueError("compaction: selected surface changed before summarization began")
         shadowed_tokens = sum(n["tokens"] for n in selected)
+        quote = _quote_options(config, spec)
         input_ = _build_summarization_input(session, selection["shadowedSeqs"])
         while True:
             try:
@@ -159,12 +220,42 @@ async def compact_surface_region(session, meter, agent, config: dict, start: int
                 shadowed_tokens = sum(n["tokens"] for n in selected)
                 input_ = _build_summarization_input(session, selection["shadowedSeqs"])
 
-        checkpoint = create_message(
-            "user",
-            frame_summary(summary_result["summary"]),
-            {"kind": "compact-checkpoint", "compactionId": compaction_id},
-        )
+        derived = []
+        for seq in selection["shadowedSeqs"]:
+            message = derive_event_message(session.events[seq])
+            if message is not None:
+                derived.append(message)
+
+        def quote_text(budget: int) -> str | None:
+            if budget <= 0:
+                return None
+            return recent_messages(
+                derived, budget, estimate_message, _file_text,
+                quote["summaryToolResultLimits"], quote["includeFailedToolCalls"],
+            )
+
+        def frame(recent: str | None):
+            return create_message(
+                "user",
+                frame_summary(summary_result["summary"], recent, quote),
+                {"kind": "compact-checkpoint", "compactionId": compaction_id},
+            )
+
+        recent = quote_text(quote["quoteTokens"])
+        checkpoint = frame(recent)
         framed_tokens = meter.estimate_message(checkpoint)
+        cap = quote.get("checkpointLimitTokens")
+        limit_tokens = shadowed_tokens if cap is None else min(shadowed_tokens, cap)
+        if recent is not None and framed_tokens >= limit_tokens:
+            checkpoint = frame(None)
+            framed_tokens = meter.estimate_message(checkpoint)
+            shorter = quote_text(int((limit_tokens - framed_tokens) / 2))
+            if shorter is not None:
+                shortened = frame(shorter)
+                shortened_tokens = meter.estimate_message(shortened)
+                if shortened_tokens < limit_tokens:
+                    checkpoint = shortened
+                    framed_tokens = shortened_tokens
         if framed_tokens >= shadowed_tokens:
             raise ValueError(
                 f"summary is not smaller than the shadowed content "
@@ -300,7 +391,9 @@ def _build_summarization_input(session, shadowed_seqs: list) -> dict:
         if message is not None:
             messages.append(message)
     tools = (header or {}).get("tools")
+    input_tokens = sum(estimate_message(message) for message in messages)
     return {"messages": messages,
+            "inputTokens": input_tokens,
             **({} if tools is None else {"tools": tools})}
 
 

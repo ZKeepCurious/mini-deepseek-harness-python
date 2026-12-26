@@ -15,7 +15,7 @@ class PluginRecordTest(unittest.TestCase):
         self.assertFalse(is_plugin_record_type("action-cards/decision"))
         session = Session(session_id="s1", meta={"id": "s1"})
         seq = append_plugin_record(session, "plugin:action-cards/decision", {
-            "callId": "c1",
+            "cardId": "c1",
             "action": "demo",
             "phase": "dismissed",
         })
@@ -43,4 +43,5 @@ class PluginRecordTest(unittest.TestCase):
             root.emit("session/event", {"session": session, "event": event})
         state = registry.state_of(session, "actionCards")
         self.assertIn("call-1", state["view"]["decisions"])
+        self.assertEqual(state["view"]["decisions"]["call-1"]["cardId"], "call-1")
         self.assertEqual(state["pendingStatus"]["call-1"], 0)

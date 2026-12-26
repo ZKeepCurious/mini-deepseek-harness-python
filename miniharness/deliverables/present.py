@@ -1,7 +1,8 @@
 """`present` 工具：声明最终交付文件（packages/deliverables/tool-present）。
 
-上游在成功的 `tools/result` 之后追加 `deliverables/presented`；mini 无该事件总线
-钩子，故在工具 execute 完成全部校验后立即追加——失败结果不会走到追加点。
+上游在成功的 `tool/result` 之后追加 `deliverables/presented`。mini 在 execute
+里只校验并暂存，等 `session/event` 看到非错误 `tool/result` 再落事件；失败或
+取消不追加。
 """
 from __future__ import annotations
 
@@ -42,6 +43,24 @@ def register_present_tool(reg, ctx, config: dict | None = None) -> Any:
     if fs is None or projections is None or working_directory is None:
         raise RuntimeError(
             "present requires ctx.fs, ctx.sessionProjections and ctx.workingDirectory")
+    pending: dict[tuple[str, str], dict] = {}
+
+    def on_session_event(payload: dict) -> None:
+        event = payload.get("event") or {}
+        session = payload.get("session")
+        if session is None or event.get("type") != "tool/result":
+            return
+        message = event.get("data", {}).get("message") or {}
+        call_id = message.get("toolCallId")
+        key = (session.session_id, call_id)
+        stored = pending.pop(key, None)
+        if stored is None:
+            return
+        if message.get("isError") is True:
+            return
+        session.append("deliverables/presented", stored)
+
+    ctx.on("session/event", on_session_event, global_=True)
 
     async def execute(args: dict, exec_: Any) -> dict:
         agent = getattr(exec_, "agent", None)
@@ -75,11 +94,12 @@ def register_present_tool(reg, ctx, config: dict | None = None) -> Any:
             if "description" in file:
                 row["description"] = file["description"]
             resolved.append(row)
-        session.append("deliverables/presented", {
+        call_id = getattr(exec_, "call_id", None)
+        pending[(session.session_id, call_id)] = {
             "turn": boundary["lastTurn"],
-            "callId": getattr(exec_, "call_id", None),
+            "callId": call_id,
             "files": resolved,
-        })
+        }
         return {"turn": boundary["lastTurn"], "files": resolved}
 
     def render(_args: dict, value: dict) -> list[dict]:

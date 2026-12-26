@@ -203,6 +203,8 @@ class Preset:
     tools: list[str] = field(default_factory=list)
     persona: PersonaConfig = field(default_factory=PersonaConfig)
     provides: list[str] = field(default_factory=list)   # 进程级服务声明（默认空）
+    # 工具根：native 直挂模型可见工具；ptc 以 run_code 为入口（绑定仍列在 tools）。
+    toolRegistry: str = "native"
     # 发现期健康标记（上游 discovery 的 broken）：缺组合 / 组合损坏的目录仍占位
     # roster 行（id 被磁盘占据），挂载期拒绝
     broken: str | None = None
@@ -272,6 +274,7 @@ def load_preset(directory: Path, trust: PresetTrust = "user") -> Preset:
             description=raw.get("description", ""),
             order=raw.get("order", 0),
             tools=list(raw.get("tools", [])),
+            toolRegistry=raw.get("toolRegistry", "native"),
             persona=PersonaConfig(
                 complete=persona_raw.get("complete", False),
                 include_runtime_context=persona_raw.get("include_runtime_context", True),

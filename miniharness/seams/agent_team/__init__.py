@@ -19,8 +19,8 @@ from .activity import TeamActivity
 from .error import TeamError, error_message
 from .journal import TeamJournal
 from .lifecycle import TeamRuntimeLifecycle
-from .service import DEFAULT_CONFIG, TeamService
-from .types import Config
+from .service import DEFAULT_CONFIG, DEFAULT_DISPOSAL_TIMEOUT_MS, TeamService
+from .types import Config, resolve_public_config
 
 __all__ = [
     "TeamError",
@@ -39,7 +39,7 @@ ServiceKey = "agentTeams"
 def install_agent_team(
     ctx: Any,
     manager: Any,
-    config: Config | None = None,
+    config: Config | dict | None = None,
 ) -> TeamService:
     """装配 Agent Teams 服务：提供 ctx.agentTeams、接线生命周期事件、对已在位
     与新增成员安装 scope 工具与恢复。
@@ -65,8 +65,10 @@ def install_agent_team(
         )
 
     activity = TeamActivity()
+    if isinstance(config, dict):
+        config = resolve_public_config(config)
     lifecycle = TeamRuntimeLifecycle(
-        (config.disposalTimeoutMs if config and config.disposalTimeoutMs else DEFAULT_CONFIG["disposalTimeoutMs"])
+        (config.disposalTimeoutMs if config and config.disposalTimeoutMs else DEFAULT_DISPOSAL_TIMEOUT_MS)
     )
     journal = TeamJournal(sessions, lambda root: activity.wake(root.id))
 

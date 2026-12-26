@@ -1,0 +1,16 @@
+{
+  "id": "ptc-python",
+  "name": "程序化工具（Python）",
+  "description": "显式 CPython PTC 轨：run_code 执行 Python function-body，不冒充 web-app 默认 ptc 装配",
+  "order": 6,
+  "toolRegistry": "ptc",
+  "persona": {
+    "complete": false,
+    "include_runtime_context": true,
+    "system_prompt": "你通过 run_code 编写 Python 程序调用工具。在程序内 await tools.<name>(args)，只返回需要的结果。"
+  },
+  "tools": [
+    "run_code"
+  ],
+  "provides": []
+}

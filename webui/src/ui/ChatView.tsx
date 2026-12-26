@@ -9,6 +9,10 @@ import { CommandCard } from "./CommandCard";
 import { HistoryPager } from "./HistoryPager";
 import { MessageFeedbackButtons } from "./MessageFeedbackButtons";
 import type { MessageRating } from "../wire/feedback";
+import { statsPills } from "../infra/stats";
+import { ActionCardsPanel } from "./ActionCardsPanel";
+import { SlotChain } from "../slots/SlotChain";
+import type { ConversationEmptySlotContext } from "../slots/bootstrap";
 
 interface Props {
   events: EventEnvelope[];
@@ -20,6 +24,9 @@ interface Props {
   feedbackRating?: (messageId: string) => MessageRating | undefined;
   onFeedbackRate?: (messageId: string, rating: MessageRating) => void;
   onFeedbackClear?: (messageId: string) => void;
+  projections?: Record<string, unknown>;
+  performanceUsage?: "compact" | "detailed";
+  agentId?: string | null;
 }
 
 export function ChatView({
@@ -32,15 +39,33 @@ export function ChatView({
   feedbackRating,
   onFeedbackRate,
   onFeedbackClear,
+  projections,
+  performanceUsage = "detailed",
+  agentId,
 }: Props) {
   const rows = useMemo(() => groupRows(events), [events]);
+  const pills = useMemo(
+    () => statsPills(projections, performanceUsage),
+    [projections, performanceUsage],
+  );
+
+  const emptyContext = useMemo(
+    (): ConversationEmptySlotContext => ({ blankSession }),
+    [blankSession],
+  );
 
   if (events.length === 0) {
     return (
       <div className="chat-view">
-        <div className="empty">
-          {blankSession ? "空白会话，可直接输入开始对话。" : "跟随会话中…（等待事件）"}
-        </div>
+        <SlotChain
+          name="conversation.content.empty"
+          context={emptyContext}
+          fallback={
+            <div className="empty">
+              {blankSession ? "空白会话，可直接输入开始对话。" : "跟随会话中…（等待事件）"}
+            </div>
+          }
+        />
       </div>
     );
   }
@@ -122,7 +147,19 @@ export function ChatView({
             </div>
           );
         })}
+        {agentId !== undefined && agentId !== null && agentId !== "" && (
+          <ActionCardsPanel agentId={agentId} projection={projections?.actionCards} />
+        )}
         {running && <div className="empty dim">agent 运行中…</div>}
+        {(pills.activity || pills.speed || pills.tokens || pills.context || pills.timeToFirstToken) && (
+          <div className="chat-stats" aria-label="session stats">
+            {pills.activity !== null && <span className="badge">{pills.activity}</span>}
+            {pills.speed !== null && <span className="badge">{pills.speed}</span>}
+            {pills.tokens !== null && <span className="badge">{pills.tokens}</span>}
+            {pills.context !== null && <span className="badge">{pills.context}</span>}
+            {pills.timeToFirstToken !== null && <span className="badge">{pills.timeToFirstToken}</span>}
+          </div>
+        )}
       </div>
     </div>
   );

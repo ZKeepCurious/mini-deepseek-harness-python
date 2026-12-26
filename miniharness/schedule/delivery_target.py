@@ -105,21 +105,12 @@ async def _bootstrap_agent(ctx: Any, session_id: str, create: dict) -> Any:
     live = agents_svc.get(session_id)
     if live is not None:
         return live
-    templates = agents_svc.list()
-    if not templates:
-        raise RuntimeError("schedule delivery requires a template agent")
-    template = templates[0]
-    from ..core.agent_loop.agent import AgentLoop
-
-    loop = AgentLoop(
-        session,
-        template.adapter,
-        template.tools,
-        ctx,
-        system_prompt=template.system_prompt,
-    )
-    loop.publish()
-    return loop
+    store_hit = store.get(session_id) is session
+    if store_hit:
+        handle = agents_svc.resume({"resumeSessionId": session_id})
+    else:
+        handle = agents_svc.create_from_data(session)
+    return handle["agent"]
 
 
 async def _require_workspace_membership(ctx: Any, session_id: str, workspace: Any) -> None:

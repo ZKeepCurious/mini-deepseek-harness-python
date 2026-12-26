@@ -3,6 +3,8 @@
 > 项目目标：用 Python（成熟开源库优先，无语义等价库时才用标准库手写）从 0 到 1 复现 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的核心约定，逐模块对照上游（`deepseek-harness/`）解读与重写；目标是**面向产品化的生产就绪**——凡真实部署中构成可靠性/安全/互操作/体验实质风险的项，不因“教学/demo 可接受”豁免，按生产就绪标准补齐或立项。
 > 原则：每个阶段可独立运行、有测试、可演示；优先“约定正确”而非“功能齐全”。分阶段学习路线见 [docs/guides/learning-paths.md](docs/guides/learning-paths.md) 与 [docs/report/05-roadmap.md](docs/report/05-roadmap.md) Mini P0～P5；模块总图见 [docs/system-map.md](docs/system-map.md)。
 
+**生态边界**：本仓库聚焦 **Runtime + Web 宿主**；完整 Agent 平台与本体层在独立工程演进，对接缝与职责划分见 [docs/landscape.md](docs/landscape.md)。runtime+宿主闭合评估与待办优先级见工作区 `status/mini-harness/design-runtime-host-closure.md`。
+
 ## 覆盖范围
 
 核心约定已覆盖；README 按域列出能力地图，每个模块与上游包的权威归属见 [docs/architecture.md](docs/architecture.md) 映射表。

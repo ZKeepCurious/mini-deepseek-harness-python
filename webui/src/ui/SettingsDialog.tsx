@@ -2,14 +2,16 @@
 // document action. Sections land slice by slice; the nav only lists the ones
 // this build can actually operate.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { SlotList } from "../slots/SlotList";
+import type { SettingsSectionFooterContext } from "../slots/bootstrap";
 import type { KeyboardEvent, ReactNode } from "react";
 import type { UseSettings } from "../app/useSettings";
 import type { UiPreferences } from "../app/uiPreferences";
 import { SettingsGeneral } from "./SettingsGeneral";
 import { SettingsModels } from "./SettingsModels";
 import { SettingsAgentPresets } from "./SettingsAgentPresets";
-import { SettingsNamespaceForm } from "./SettingsNamespaceForm";
+import { SettingsPlugins } from "./SettingsPlugins";
 import type { UseModelCatalog } from "../app/useModelCatalog";
 
 export type SettingsSection = "account" | "general" | "models" | "presets" | "plugins";
@@ -26,6 +28,7 @@ export interface SettingsDialogProps {
   /** Section the next open starts on; the general section when absent. */
   initialSection?: SettingsSection;
   modelCatalog?: UseModelCatalog;
+  sessionId?: string | null;
 }
 
 const SECTIONS: { id: SettingsSection; label: string }[] = [
@@ -33,7 +36,7 @@ const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "general", label: "常规" },
   { id: "models", label: "模型" },
   { id: "presets", label: "Agent 预设" },
-  { id: "plugins", label: "内置插件" },
+  { id: "plugins", label: "插件" },
 ];
 
 export function SettingsDialog({
@@ -46,9 +49,9 @@ export function SettingsDialog({
   accountSection,
   initialSection,
   modelCatalog,
+  sessionId,
 }: SettingsDialogProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection ?? "general");
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const signedIn = accountSection !== undefined;
@@ -59,23 +62,38 @@ export function SettingsDialog({
     closeRef.current?.focus();
   }, [initialSection, open]);
 
-  useEffect(() => {
-    if (open) return;
-    setExpanded({});
-  }, [open]);
 
   useEffect(() => {
     // Signing out removes the account section; the selected id no longer names a destination.
     if (!signedIn && section === "account") setSection("general");
   }, [section, signedIn]);
 
-  const toggle = useCallback((ns: string) => {
-    setExpanded((current) => ({ ...current, [ns]: !current[ns] }));
-  }, []);
+  const sectionFooterContext = useMemo(
+    (): SettingsSectionFooterContext => ({
+      section,
+      sessionId: sessionId ?? null,
+      canOpenConfigDocument: settings.snapshot?.hasDocument !== false,
+      openConfigDocument: () => void settings.openDocument(),
+    }),
+    [section, sessionId, settings.snapshot?.hasDocument, settings.openDocument],
+  );
+
+  const navExtraContext = useMemo(
+    () => ({ section, setSection }),
+    [section],
+  );
 
   if (!open) return null;
 
   const sections = signedIn ? SECTIONS : SECTIONS.filter((item) => item.id !== "account");
+
+  const sectionFooter = (id: SettingsSection): ReactNode => (
+    <SlotList
+      name={`settings.section.${id}.footer`}
+      context={{ ...sectionFooterContext, section: id }}
+      className="settings-slot-footer"
+    />
+  );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
@@ -83,8 +101,6 @@ export function SettingsDialog({
       onClose();
     }
   };
-
-  const namespaces = settings.snapshot?.namespaces ?? [];
 
   return (
     <div
@@ -114,6 +130,11 @@ export function SettingsDialog({
               {item.label}
             </button>
           ))}
+          <SlotList
+            name="settings.nav.extra"
+            context={navExtraContext}
+            className="settings-nav-extra"
+          />
         </nav>
 
         <div className="settings-main">
@@ -147,62 +168,44 @@ export function SettingsDialog({
               </div>
             )}
 
-            {section === "account" && accountSection}
+            {section === "account" && (
+              <>
+                {accountSection}
+                {sectionFooter("account")}
+              </>
+            )}
 
             {section === "general" && (
-              <SettingsGeneral
-                settings={settings}
-                preferences={preferences}
-                onPreference={onPreference}
-                version={version}
-              />
+              <>
+                <SettingsGeneral
+                  settings={settings}
+                  preferences={preferences}
+                  onPreference={onPreference}
+                  version={version}
+                />
+                {sectionFooter("general")}
+              </>
             )}
 
             {section === "models" && modelCatalog !== undefined && (
-              <SettingsModels models={modelCatalog} />
+              <>
+                <SettingsModels models={modelCatalog} settings={settings} />
+                {sectionFooter("models")}
+              </>
             )}
 
-            {section === "presets" && <SettingsAgentPresets />}
+            {section === "presets" && (
+              <>
+                <SettingsAgentPresets sessionId={sessionId} />
+                {sectionFooter("presets")}
+              </>
+            )}
 
             {section === "plugins" && (
-              <div className="settings-section">
-                <p className="settings-section-lead">
-                  配置内置插件。修改即时写入 profile；密钥字段只显示是否已设置。
-                </p>
-                {settings.loading && <div className="empty">加载设置…</div>}
-                {!settings.loading && namespaces.length === 0 && (
-                  <div className="empty">该部署没有可配置的插件命名空间。</div>
-                )}
-                {namespaces.map((view) => {
-                  const isOpen = expanded[view.ns] === true;
-                  const overridden = view.user !== undefined;
-                  return (
-                    <div className="settings-plugin" key={view.ns}>
-                      <button
-                        type="button"
-                        className="settings-plugin-head"
-                        aria-expanded={isOpen}
-                        onClick={() => toggle(view.ns)}
-                      >
-                        <span className="settings-plugin-name">{view.ns}</span>
-                        {view.autoGenerate && <span className="settings-badge">自动生成</span>}
-                        {overridden && <span className="settings-badge on">已覆盖</span>}
-                        <span className="settings-plugin-revision">r{view.revision}</span>
-                      </button>
-                      {isOpen && (
-                        <div className="settings-plugin-body">
-                          <SettingsNamespaceForm
-                            view={view}
-                            writable={settings.snapshot?.writable ?? false}
-                            busy={settings.busyNs === view.ns}
-                            onMutate={settings.mutate}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <>
+                <SettingsPlugins settings={settings} />
+                {sectionFooter("plugins")}
+              </>
             )}
           </div>
         </div>

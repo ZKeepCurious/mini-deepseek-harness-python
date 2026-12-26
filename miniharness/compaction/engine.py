@@ -5,7 +5,7 @@
 接线语义（对齐上游 index.ts:147-223）：
   * agent/pre-step：request 派生前做压力检查（可选能力，不在 loop 脊柱上）；
     TargetPressureConfigError（缺 contextWindow 等）仅告警一次并继续回合。
-  * agent/request-error：provider 报 CONTEXT_WINDOW_EXCEEDED 时绕过阈值强制减容；
+  * agent/request-finish：provider 报 CONTEXT_WINDOW_EXCEEDED 时绕过阈值强制减容；
     仅当 surface.replaceGeneration 前进才返回 {kind:'retry'}（重试一次只计一次
     overflowRetries，上限 maxOverflowRetries；assistant/message 或 turn/end 后复位）。
   * mini 装配序：apply_retry_planner 先于 install_compaction —— CONTEXT_WINDOW_EXCEEDED
@@ -25,7 +25,7 @@ from ..llm import CONTEXT_WINDOW_EXCEEDED
 class CompactionEngine:
     """依赖 token 计量的压缩后端：压力触发 + overflow 恢复。
 
-    构造即解析配置；auto=True 时注册 agent/pre-step 与 agent/request-error
+    构造即解析配置；auto=True 时注册 agent/pre-step 与 agent/request-finish
     监听器（对齐上游插件 apply 时挂载，AgentLoop 构造无副作用）。
     """
 
@@ -35,6 +35,7 @@ class CompactionEngine:
         self.meter = TokenMeter()
         self._overflow_state: dict[int, list] = {}
         self._warned_pressure_targets: set[str] = set()
+        self._pressure_failures: dict[int, dict] = {}
         if self.config["auto"]:
             self._register_automatic()
 
@@ -96,11 +97,15 @@ class CompactionEngine:
                         if hasattr(ctx, "logger") else None
             return next_fn()
 
-        async def on_request_error(payload: dict, next_fn):
-            failure = payload.get("failure")
+        async def on_request_finish(payload: dict, next_fn):
+            reason = payload.get("reason") if isinstance(payload, dict) else None
             agent = payload.get("agent")
             signal = payload.get("signal")
-            if agent is None or failure is None or failure.code != CONTEXT_WINDOW_EXCEEDED:
+            kind = reason.get("kind") if isinstance(reason, dict) else None
+            cut = kind == "max-tokens" and isinstance(reason, dict) and reason.get("maxTokens") is not None
+            failure = reason.get("failure") if isinstance(reason, dict) and kind in ("error", "aborted") else None
+            overflowed = failure is not None and getattr(failure, "code", None) == CONTEXT_WINDOW_EXCEEDED
+            if agent is None or (not cut and not overflowed):
                 return next_fn()
             if signal is not None and getattr(signal, "aborted", False):
                 return next_fn()
@@ -134,7 +139,7 @@ class CompactionEngine:
             return {"kind": "retry"}
 
         ctx.on("agent/pre-step", on_pre_step)
-        ctx.on("agent/request-error", on_request_error)
+        ctx.on("agent/request-finish", on_request_finish)
 
     @staticmethod
     def _reset_boundary_seq(session) -> int | None:
@@ -142,7 +147,7 @@ class CompactionEngine:
 
         mini 简化标注：上游在 status idle 与 assistant/message 两个监听点显式
         复位 overflow 计数；mini 无 session 事件总线（Session 为纯日志，从不
-        派发 session/event），改为在 request-error 时对照边界 seq 惰性复位，
+        派发 session/event），改为在 request-finish 时对照边界 seq 惰性复位，
         语义等价。
         """
         for ev in reversed(session.events):
@@ -170,12 +175,48 @@ class CompactionEngine:
             if prune is not None:
                 prune.prune_session(agent.session)
                 measurement = self.meter.measure(agent.session)
-            range_ = select_compactable_range(agent.session, measurement, 0)
+            range_ = select_compactable_range(agent.session, measurement, 0, False)
             if range_ is None:
                 return None
-            return await self._compact_region(agent, range_["start"], range_["end"])
-        # 压力检查：缺 contextWindow 视为配置失败（上游 index.ts:296-302 抛
-        # TargetPressureConfigError，pre-step 捕获后 warn 一次并继续回合）
+            return await self._compact_region(
+                agent, range_["start"], range_["end"], self._routed_spec(agent))
+        return await self._compact_step_pressure(agent, target, prune, measurement)
+
+    async def compact_region(self, agent, start: int, end: int) -> dict:
+        """强制压缩一个 surface 区间（start/end 为 seq；边界必须配对平衡）。"""
+        spec = self._routed_spec(agent)
+        result = await compact_surface_region(
+            agent.session, self.meter, agent, self.config, start, end, spec=spec)
+        self._pressure_failures.pop(id(agent), None)
+        return result
+
+    async def _compact_step_pressure(self, agent, target: dict, prune, measurement):
+        from .summarizer import is_summary_size_failure
+        target_key = f"{target['provider']}/{target['model']}"
+        recorded = self._pressure_failures.get(id(agent))
+        failures = recorded["count"] if recorded and recorded["target"] == target_key else 0
+        merged = self._target_policy(target)
+        max_failures = merged["maxPressureFailures"]
+        paused = failures >= max_failures
+        try:
+            return await self._compact_pressure(
+                agent, target, prune, measurement, paused)
+        except TargetPressureConfigError:
+            raise
+        except Exception as error:
+            too_large = is_summary_size_failure(error)
+            count = max_failures if too_large else failures + 1
+            self._pressure_failures[id(agent)] = {"target": target_key, "count": count}
+            if count >= max_failures and hasattr(self.ctx, "logger"):
+                reason = ("because the summary request does not fit the context window"
+                          if too_large else f"after {count} consecutive failures")
+                self.ctx.logger.warn(
+                    f"step compaction is paused {reason} "
+                    "until a compaction succeeds or the model changes")
+            raise
+
+    async def _compact_pressure(self, agent, target: dict, prune, measurement,
+                                summary_paused: bool):
         context_window = getattr(agent.adapter, "context_window", None)
         if context_window is None:
             target_key = f"{target['provider']}/{target['model']}"
@@ -188,40 +229,51 @@ class CompactionEngine:
         spec = resolve_spec(merged, context_window, self._reserved_completion_tokens(agent))
         if measurement["totalTokens"] < spec["thresholdTokens"]:
             return None
-        # 压力达标后先落模型无关裁剪，再重新测量；若已降到阈值以下则无需摘要
         if prune is not None:
             prune.prune_session(agent.session)
             measurement = self.meter.measure(agent.session)
         if measurement["totalTokens"] < spec["thresholdTokens"]:
             return None
-        result = None
-        for _attempt in range(spec["compactionRetries"] + 1):
-            range_ = select_compactable_range(agent.session, measurement, spec["retainTokens"])
-            if range_ is None:
-                if result is None:
-                    return None
-                raise RuntimeError(
-                    "no safe compaction range can reduce context below threshold "
-                    f"({measurement['totalTokens']} estimated tokens >= threshold "
-                    f"{spec['thresholdTokens']})")
-            result = await self._compact_region(agent, range_["start"], range_["end"])
-            measurement = self.meter.measure(agent.session)
-            if measurement["totalTokens"] < spec["thresholdTokens"]:
-                return result
+        if summary_paused:
+            return None
+        range_ = select_compactable_range(
+            agent.session, measurement, spec["retainTokens"], True)
+        if range_ is None:
+            return None
+        spec = {
+            **spec,
+            "checkpointLimitTokens": spec["thresholdTokens"] - (
+                measurement["totalTokens"] - range_["tokens"]),
+        }
+        result = await self._compact_region(agent, range_["start"], range_["end"], spec)
+        measurement = self.meter.measure(agent.session)
+        if measurement["totalTokens"] < spec["thresholdTokens"]:
+            return result
         raise RuntimeError(
-            f"compaction still above threshold after {spec['compactionRetries'] + 1} "
-            f"compaction attempts ({measurement['totalTokens']} estimated tokens >= "
-            f"threshold {spec['thresholdTokens']})"
+            "compaction still above threshold "
+            f"({measurement['totalTokens']} estimated tokens >= threshold "
+            f"{spec['thresholdTokens']})"
         )
 
-    async def compact_region(self, agent, start: int, end: int) -> dict:
-        """强制压缩一个 surface 区间（start/end 为 seq；边界必须配对平衡）。"""
-        return await compact_surface_region(agent.session, self.meter, agent, self.config, start, end)
+    def _routed_spec(self, agent) -> dict | None:
+        target = self._routed_target(agent)
+        if target is None:
+            return None
+        context_window = getattr(agent.adapter, "context_window", None)
+        if not isinstance(context_window, int) or isinstance(context_window, bool):
+            return None
+        return resolve_spec(
+            self._target_policy(target), context_window,
+            self._reserved_completion_tokens(agent))
 
     # ---------- 内部 ----------
 
-    async def _compact_region(self, agent, start: int, end: int) -> dict:
-        return await compact_surface_region(agent.session, self.meter, agent, self.config, start, end)
+    async def _compact_region(self, agent, start: int, end: int,
+                              spec: dict | None = None) -> dict:
+        result = await compact_surface_region(
+            agent.session, self.meter, agent, self.config, start, end, spec=spec)
+        self._pressure_failures.pop(id(agent), None)
+        return result
 
     def _tool_result_pruner(self):
         """取用可选的 toolResultPruner 服务（未安装返回 None）。"""

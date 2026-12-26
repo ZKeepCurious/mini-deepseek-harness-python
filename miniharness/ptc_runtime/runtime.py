@@ -559,11 +559,19 @@ def _subprocess_flags() -> dict:
     return {"start_new_session": True}
 
 
-def install_ptc_runtime(ctx, *, python_bin: str | None = None, **options) -> PythonPtcRuntime:
-    """在 ctx 上装配 PythonPtcRuntime（幂等；上游 apply）。"""
+def install_ptc_runtime(ctx, *, track: str = "python", python_bin: str | None = None,
+                       node_bin: str | None = None, **options):
+    """装配 PTC 运行时。``track='python'`` 为显式 CPython 轨；``track='typescript'``
+    为 Node scoped-repl（无 Node 则 fail-closed，不降级）。"""
     if getattr(ctx, "_miniharness_ptc_runtime", None) is not None:
         return ctx._miniharness_ptc_runtime
-    runtime = PythonPtcRuntime(python_bin=python_bin, ctx=ctx, **options)
+    if track == "typescript":
+        from .node_runtime import NodeTypeScriptPtcRuntime
+        runtime = NodeTypeScriptPtcRuntime(node_bin=node_bin, ctx=ctx, **options)
+    elif track == "python":
+        runtime = PythonPtcRuntime(python_bin=python_bin, ctx=ctx, **options)
+    else:
+        raise ValueError(f"ptc-runtime: unknown track {track!r}")
     ctx.provide("ptcRuntime", runtime)
     ctx._miniharness_ptc_runtime = runtime
     return runtime

@@ -22,6 +22,9 @@ export type PerformanceUsageMode = (typeof PERFORMANCE_USAGE_MODES)[number];
 export const BUSY_ENTER_BEHAVIORS = ["queue", "steer"] as const;
 export type BusyEnterBehavior = (typeof BUSY_ENTER_BEHAVIORS)[number];
 
+export const MAX_CONCURRENT_FILE_UPLOADS_MIN = 1;
+export const MAX_CONCURRENT_FILE_UPLOADS_MAX = 4;
+
 export const FONT_SIZE_MIN = 10;
 export const FONT_SIZE_MAX = 22;
 export const CODE_FONT_SIZE_MIN = 10;
@@ -46,6 +49,8 @@ export interface UiPreferences {
   performanceUsage: PerformanceUsageMode;
   showCodingView: boolean;
   busyEnter: BusyEnterBehavior;
+  /** Parallel composer file uploads (FIFO per batch). */
+  maxConcurrentFileUploads: number;
   uploadSessionLog: boolean;
 }
 
@@ -62,6 +67,7 @@ export const DEFAULT_PREFERENCES: UiPreferences = Object.freeze({
   performanceUsage: "detailed",
   showCodingView: true,
   busyEnter: "queue",
+  maxConcurrentFileUploads: 2,
   uploadSessionLog: false,
 });
 
@@ -124,6 +130,12 @@ export function normalizePreferences(raw: unknown): UiPreferences {
       ? record.showCodingView
       : DEFAULT_PREFERENCES.showCodingView,
     busyEnter: oneOf(record.busyEnter, BUSY_ENTER_BEHAVIORS, DEFAULT_PREFERENCES.busyEnter),
+    maxConcurrentFileUploads: clampInteger(
+      record.maxConcurrentFileUploads,
+      MAX_CONCURRENT_FILE_UPLOADS_MIN,
+      MAX_CONCURRENT_FILE_UPLOADS_MAX,
+      DEFAULT_PREFERENCES.maxConcurrentFileUploads,
+    ),
     uploadSessionLog: typeof record.uploadSessionLog === "boolean"
       ? record.uploadSessionLog
       : DEFAULT_PREFERENCES.uploadSessionLog,

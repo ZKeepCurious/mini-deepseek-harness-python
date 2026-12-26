@@ -25,6 +25,7 @@ from miniharness.core.agents import (
 )
 from miniharness.core.session import Session
 from miniharness.core.agent_loop.agent import AgentLoop
+from miniharness.core.agent_loop.factory import install_agent_loop_factory
 from miniharness.llm import FakeLlmAdapter
 from miniharness.core.tools import ToolRegistry
 from miniharness.jobs import JobDoneBox, install_jobs
@@ -355,6 +356,42 @@ class TestAgentFactory(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             self.agents.create({"sessionId": "bad"})
         self.assertIn("{agent, dispose}", str(caught.exception))
+
+
+class TestAgentLoopFactory(unittest.TestCase):
+    def setUp(self):
+        self.ctx = Context(name="loop-factory")
+        self.addCleanup(self.ctx.dispose)
+        install_sessions(self.ctx)
+        install_agents(self.ctx)
+        self.tools = ToolRegistry(self.ctx)
+        self.adapter = FakeLlmAdapter(final_text="ok")
+        install_agent_loop_factory(self.ctx, self.adapter, self.tools)
+
+    def test_create_publishes_and_registers(self):
+        handle = self.ctx.get("agents").create({"sessionId": "s-loop"})
+        agent = handle["agent"]
+        self.assertEqual(agent.id, "s-loop")
+        self.assertIs(self.ctx.get("agents").get("s-loop"), agent)
+        self.assertIs(self.ctx.get("sessions").get("s-loop"), agent.session)
+        handle["dispose"]()
+        self.assertIsNone(self.ctx.get("agents").get("s-loop"))
+
+    def test_resume_adopts_entered_session(self):
+        store = self.ctx.get("sessions")
+        session = store.create("s-resume")
+        handle = self.ctx.get("agents").resume({"resumeSessionId": "s-resume"})
+        self.assertIs(handle["agent"].session, session)
+        self.assertIs(self.ctx.get("agents").get("s-resume"), handle["agent"])
+        handle["dispose"]()
+
+    def test_create_from_data_uses_prepared_session(self):
+        store = self.ctx.get("sessions")
+        session = store.prepare("s-data")
+        handle = self.ctx.get("agents").create_from_data(session)
+        self.assertIs(handle["agent"].session, session)
+        self.assertIs(store.get("s-data"), session)
+        handle["dispose"]()
 
 
 if __name__ == "__main__":

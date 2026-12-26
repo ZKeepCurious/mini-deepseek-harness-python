@@ -59,3 +59,16 @@ export function inboxQueue(inbox: unknown): unknown[] {
   const state = inbox as Partial<InboxProjection>;
   return [...(state["next-turn"] ?? []), ...(state["next-step"] ?? [])];
 }
+
+/** Collect user-message `source.rpcId` values from a session inbox projection. */
+export function inboxMessageRpcIds(inbox: unknown): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const message of inboxQueue(inbox)) {
+    if (typeof message !== "object" || message === null) continue;
+    const source = (message as { source?: unknown }).source;
+    if (typeof source !== "object" || source === null) continue;
+    const rpcId = (source as { rpcId?: unknown }).rpcId;
+    if (typeof rpcId === "string" && rpcId !== "") ids.add(rpcId);
+  }
+  return ids;
+}

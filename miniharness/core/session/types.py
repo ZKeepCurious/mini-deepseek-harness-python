@@ -135,6 +135,8 @@ KNOWN_TYPES = frozenset({
     # {agentPreset}，log-only 非 surface，整值替换最后一条胜出——投影单元
     # agentPreset 的 fold 输入；init = header.agentPreset ?? null）
     "agent-preset/selected",
+    # 子代理模型选择（上游 agent 域 model/selection，log-only 非 surface）
+    "model/selection",
     # 工作区执行环境选择（上游 session/session-environment/src/index.ts，log-only
     # 非 surface）：{id}，最新值决定跟随对象
     "environment/change",

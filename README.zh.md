@@ -8,11 +8,13 @@
 
 上游建立在“一切皆插件”与 [Cordis](https://github.com/cordiverse/cordis) 之上（论文：[_A Programming Paradigm for Spatiotemporal Composability_](https://github.com/cordiverse/paper)）。本仓库重建：事件溯源会话、插件事件总线、turn/step Agent Loop、能力扩展口三角色（Service Definition / Provider / Consumer）。
 
-> **面向生产的复现，不是逐字节移植**；与 DeepSeek AI 官方无关联。wire、会话日志、可靠性/安全/互操作以生产就绪为准；与上游偏差显式登记。
+> **面向生产的复现，不是逐字节移植**；与 DeepSeek AI 官方无关联。wire、会话日志、可靠性/安全/互操作以生产就绪为准；与上游偏差显式登记。上游对齐锚点（**Web 自托管交付范围**）：**`dsh-v0.4.0-alpha.1`**；边界见 [docs/landscape.md](docs/landscape.md)。
 >
 > **免责声明**：分析报告与教程等在 AI 辅助下撰写，可能有误读；上游 `deepseek-harness` 源码与文档为唯一权威。
 
 ## 架构与分层
+
+本仓库交付 **Agent Runtime 内核 + Web 宿主**（对齐 DeepSeek Harness 会话与 wire），**不包含**完整 Agent 平台（编排/沙箱池/工具网关等）与企业 **本体层**（action 引擎、OMCP 服务面）。三者在生态中的边界与对接方式见 **[docs/landscape.md](docs/landscape.md)**。
 
 运行时围绕一条主链：`boot` / `loader` → Session 事件日志 → 投影与 Agent loop → `web/` wire、`webui/` 只消费约定。功能模块在整体架构中的位置（Fig S1～S6、十六章验收）见 [docs/system-map.md](docs/system-map.md)；学习路径见 [docs/guides/learning-paths.md](docs/guides/learning-paths.md)。目录与映射表见 [docs/architecture.md](docs/architecture.md)。
 
@@ -77,6 +79,7 @@ CLI 写入的状态在 `MINIHARNESS_HOME`（默认 `~/.miniharness`）：会话�
 | 若需要… | 见 |
 |---|---|
 | 手册首页与 16 章表 | [docs/index.md](docs/index.md) |
+| 全景定位（runtime / 平台 / 本体边界） | [docs/landscape.md](docs/landscape.md) |
 | 系统地图（模块总图、章节验收） | [docs/system-map.md](docs/system-map.md) |
 | 学习路径（走读 / 复现、按目标选章） | [docs/guides/learning-paths.md](docs/guides/learning-paths.md) |
 | 模块与上游包的对照表 | [docs/architecture.md](docs/architecture.md) |

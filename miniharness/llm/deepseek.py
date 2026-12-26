@@ -406,9 +406,9 @@ class DeepSeekAdapter(LlmAdapter):
             provider_retry_after_ms=error.provider_retry_after_ms,
             request_id=error.request_id)
 
-    def resolve_model_info(self) -> dict:
+    def resolve_model_info(self, provider: str | None = None, model: str | None = None) -> dict:
         """按模型目录解析能力（上游 adapter.ts resolveModelInfo → modelInfo）。"""
-        return model_info(self._connection, self.provider, self._model)
+        return model_info(self._connection, provider or self.provider, model or self._model)
 
     def admit(self, model: str) -> None:
         """在网络 I/O 之前按账户目录版本门控拒绝一个模型（上游 admit/refuse）。

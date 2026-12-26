@@ -105,17 +105,29 @@ export async function executeCommand(
   });
 }
 
+export interface SendPromptOptions {
+  requestId?: string;
+  fetchImpl?: typeof fetch;
+}
+
 export async function sendPrompt(
   sessionId: string,
   content: PromptPart[],
   mode: PromptMode,
-): Promise<void> {
-  await rpc("session/prompt", {
-    sessionId,
-    requestId: `req-${Date.now()}`,
-    mode,
-    content,
-  });
+  opts: SendPromptOptions = {},
+): Promise<{ requestId: string }> {
+  const requestId = opts.requestId ?? crypto.randomUUID();
+  await rpc(
+    "session/prompt",
+    {
+      sessionId,
+      requestId,
+      mode,
+      content,
+    },
+    { fetchImpl: opts.fetchImpl },
+  );
+  return { requestId };
 }
 
 export async function uploadFileBinary(
@@ -171,7 +183,12 @@ export interface ComposerServices {
     line: string,
     submittedAttachments: PromptPart[],
   ): Promise<CommandExecution | null>;
-  sendPrompt(sessionId: string, content: PromptPart[], mode: PromptMode): Promise<void>;
+  sendPrompt(
+    sessionId: string,
+    content: PromptPart[],
+    mode: PromptMode,
+    options?: SendPromptOptions,
+  ): Promise<{ requestId: string }>;
 }
 
 export const composerServices: ComposerServices = {

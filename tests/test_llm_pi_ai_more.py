@@ -310,9 +310,13 @@ class AdapterConstructionBranchesTest(unittest.TestCase):
         self.assertEqual(adapter.model, "m")
 
     def test_install_pi_ai(self):
-        adapter = install_pi_ai(None, {"a": {"baseURL": "https://a"}})
+        from miniharness.core.scope import Context
+        ctx = Context()
+        self.addCleanup(ctx.dispose)
+        adapter = install_pi_ai(ctx, {"a": {"baseURL": "https://a"}})
         self.assertIsInstance(adapter, PiAiAdapter)
         self.assertEqual(adapter.provider, "a")
+        self.assertIn("a", ctx.get("llm").list_providers())
 
     def test_join_url(self):
         self.assertEqual(_join_url("https://x/", "/v1/messages"),

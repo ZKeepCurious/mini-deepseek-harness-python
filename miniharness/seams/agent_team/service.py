@@ -35,7 +35,7 @@ from .types import (
     UpdateTeamTaskRequest,
 )
 
-__all__ = ["TeamService", "DEFAULT_CONFIG", "positive_limit"]
+__all__ = ["TeamService", "DEFAULT_CONFIG", "DEFAULT_DISPOSAL_TIMEOUT_MS", "positive_limit"]
 
 DEFAULT_MAX_MEMBERS = 8
 DEFAULT_MAX_TASKS = 256
@@ -44,11 +44,8 @@ DEFAULT_MAX_MESSAGE_BYTES = 65_536
 DEFAULT_DISPOSAL_TIMEOUT_MS = 5_000
 
 DEFAULT_CONFIG = {
-    "maxMembers": DEFAULT_MAX_MEMBERS,
     "maxTasks": DEFAULT_MAX_TASKS,
-    "maxPendingMessagesPerMember": DEFAULT_MAX_PENDING_MESSAGES,
-    "maxMessageBytes": DEFAULT_MAX_MESSAGE_BYTES,
-    "disposalTimeoutMs": DEFAULT_DISPOSAL_TIMEOUT_MS,
+    "defaultEnabled": False,
 }
 
 
@@ -75,6 +72,7 @@ class TeamService:
         config: Config | None = None,
     ):
         cfg = config or Config()
+        self.default_enabled = bool(cfg.defaultEnabled) if cfg.defaultEnabled is not None else False
         self.config: dict[str, int] = {
             "maxMembers": positive_limit("maxMembers",
                                          cfg.maxMembers or DEFAULT_MAX_MEMBERS),

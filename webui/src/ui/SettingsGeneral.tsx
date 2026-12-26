@@ -23,6 +23,8 @@ import {
   FONT_SIZE_MIN,
   TERMINAL_FONT_SIZE_MAX,
   TERMINAL_FONT_SIZE_MIN,
+  MAX_CONCURRENT_FILE_UPLOADS_MAX,
+  MAX_CONCURRENT_FILE_UPLOADS_MIN,
   THEME_PREFERENCES,
   type ThemePreference,
 } from "../app/uiPreferences";
@@ -358,6 +360,40 @@ export function SettingsGeneral({
           >
             <span />
           </button>
+        </div>
+      </div>
+
+      <div className="settings-row">
+        <div className="settings-row-text">
+          <div className="settings-row-title">附件上传并发</div>
+          <div className="settings-row-desc">
+            同批文件的最大并行上传数（先进先出）；上传未齐无法发送
+          </div>
+        </div>
+        <div className="settings-row-control">
+          <select
+            className="input settings-select"
+            aria-label="附件上传并发"
+            value={String(preferences.maxConcurrentFileUploads)}
+            onChange={(event) =>
+              onPreference({
+                maxConcurrentFileUploads: clamp(
+                  Number(event.currentTarget.value),
+                  MAX_CONCURRENT_FILE_UPLOADS_MIN,
+                  MAX_CONCURRENT_FILE_UPLOADS_MAX,
+                ),
+              })
+            }
+          >
+            {Array.from(
+              { length: MAX_CONCURRENT_FILE_UPLOADS_MAX - MAX_CONCURRENT_FILE_UPLOADS_MIN + 1 },
+              (_, index) => MAX_CONCURRENT_FILE_UPLOADS_MIN + index,
+            ).map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

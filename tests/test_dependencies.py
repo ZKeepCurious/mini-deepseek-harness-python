@@ -433,6 +433,10 @@ class ImportDirectionTest(unittest.TestCase):
                     # §5 显式例外（单方向）：WebApi 默认 profile 装配 document/office-to-pdf
                     # 与 api/remote-access（同 cli→workspace_files 先例）；两域不得反向 import web
                     continue
+                if src_unit == "web" and dst_unit == "mcp":
+                    # §5 显式例外（单方向）：mcpManager/previewImport 在 WebApi 边界调用
+                    # import_config 纯解析；mcp 不得反向 import web
+                    continue
                 if src_unit == "schedule" and dst_unit == "workspace":
                     # §5 显式例外（单方向）：到期投递解析工作区路径/归属（上游 schedule→workspace）；
                     # workspace 不得反向 import schedule
@@ -459,8 +463,10 @@ class ImportDirectionTest(unittest.TestCase):
                     # §5 显式例外（单方向）：listing / 市场索引 HTTP 经常驻循环
                     # 提交 async 工作（对齐上游单 event loop）；resident_loop 不得反向 import
                     continue
-                if (module_name == "miniharness.ptc_runtime.runtime"
-                        and dst == "miniharness.seams.sandbox_local"):
+                if (module_name in (
+                        "miniharness.ptc_runtime.runtime",
+                        "miniharness.ptc_runtime.node_runtime",
+                ) and dst == "miniharness.seams.sandbox_local"):
                     # §5 显式例外（单方向）：PTC worker 运行时 confine 消费
                     # ctx.sandbox（上游 ptc-runtime-node 依赖 sandbox 包）；seams 不得反向 import ptc_runtime
                     continue

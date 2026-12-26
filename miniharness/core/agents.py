@@ -18,7 +18,8 @@
     返回 {agent, dispose}。无工厂 → `NO_FACTORY_MESSAGE`；重复工厂 →
     `an agent factory is already registered`；历史输入误走 create、或
     `mode:'restore'` → `AGENT_INVALID_OPTIONS`（createFromData 拒绝路径 close 数据）。
-    WebApi._attach 尚未迁工厂；`agent/request-error` 尚未改为 request-finish。
+    生产入口经 `install_agent_loop_factory` 登记；`WebApi._attach` 走
+    createFromData/resume。请求结束事件为 `agent/request-finish`。
 
 实现载体（与上游差异，已在 verified-diffs §2.15 登记）：
   * 上游在 publish() 时 enter+announce 公告 agent（发出 agent/created）；mini 亦在

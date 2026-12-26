@@ -1,4 +1,8 @@
-"""D4：``packages/api`` 外 TypertRemoteService 与 mini 的差集门控。"""
+"""D4：``packages/api`` 外 TypertRemoteService 与 mini 的差集门控。
+
+未实现 endpoint 登记于 ``fixtures/outside_api_remote_gaps.txt``；按簇处置（非清零）
+见 ``status/mini-harness/040-remote-outside-api-disposition.md``。
+"""
 from __future__ import annotations
 
 import re

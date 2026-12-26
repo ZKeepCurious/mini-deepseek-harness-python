@@ -11,6 +11,8 @@ from __future__ import annotations
 from . import config as _config
 from . import engine as _engine
 from . import image_offload as _image_offload
+from . import output_cap as _output_cap
+from . import recent_messages as _recent
 from . import region as _region
 from . import summarizer as _summarizer
 from . import tool_result_pruner as _pruner
@@ -25,7 +27,12 @@ __all__ = [
     "inspect_compaction_entry_state",
     "offload_oldest_images",
     "select_compactable_range",
+    "PRUNE_MARKER_CHARS",
+    "SummaryTooLargeError",
+    "fitted_output_cap",
+    "recent_messages",
     "resolve_config",
+    "resolve_quote_tokens",
     "resolve_spec",
     "resolve_target_policy",
     "install_compaction",
@@ -49,8 +56,13 @@ inspect_compaction_entry_state = _region.inspect_compaction_entry_state  # noqa:
 select_compactable_range = _region.select_compactable_range  # noqa: F401
 
 resolve_config = _config.resolve_config  # noqa: F401
+resolve_quote_tokens = _config.resolve_quote_tokens  # noqa: F401
 resolve_spec = _config.resolve_spec  # noqa: F401
 resolve_target_policy = _config.resolve_target_policy  # noqa: F401
+PRUNE_MARKER_CHARS = _config.PRUNE_MARKER_CHARS  # noqa: F401
+fitted_output_cap = _output_cap.fitted_output_cap  # noqa: F401
+recent_messages = _recent.recent_messages  # noqa: F401
+SummaryTooLargeError = _summarizer.SummaryTooLargeError  # noqa: F401
 
 ToolResultPruner = _pruner.ToolResultPruner  # noqa: F401
 install_tool_result_pruner = _pruner.install_tool_result_pruner  # noqa: F401
@@ -62,7 +74,7 @@ install_image_offload = _image_offload.install_image_offload  # noqa: F401
 
 def install_compaction(ctx, config: dict | None = None):
     """Idempotent assembly‑site helper: creates a CompactionEngine and registers
-    the automatic pre‑step / request‑error listeners.
+    the automatic pre-step / request-finish listeners.
 
     Idempotent – calling it more than once is a no‑op (mirrors
     apply_retry_planner’s pattern in llm/retry.py).
@@ -72,5 +84,5 @@ def install_compaction(ctx, config: dict | None = None):
     ctx._miniharness_compaction_installed = True
     _engine.CompactionEngine(ctx, config)
     # 图像卸载恢复（上游 compaction-image-offload 独立插件）：与压缩同族，
-    # agent/request-error 上的 IMAGE_OFFLOAD_REQUIRED surface 修复。
+    # agent/request-finish 上的 IMAGE_OFFLOAD_REQUIRED surface 修复。
     install_image_offload(ctx)

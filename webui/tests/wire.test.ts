@@ -530,6 +530,17 @@ describe("applyControlFrame (session/control, rc.1 projection frames)", () => {
   });
 });
 
+describe("inboxMessageRpcIds", () => {
+  it("collects source.rpcId from next-turn and next-step rows", async () => {
+    const { inboxMessageRpcIds } = await import("../src/wire/control");
+    const inbox = {
+      "next-turn": [{ id: "a", source: { rpcId: "req-a" } }],
+      "next-step": [{ id: "b", source: { rpcId: "req-b" } }],
+    };
+    expect([...inboxMessageRpcIds(inbox)].sort()).toEqual(["req-a", "req-b"]);
+  });
+});
+
 describe("isControlFrame (session/control, rc.1)", () => {
   it("accepts baseline and projection frames only", () => {
     expect(isControlFrame({ type: "baseline", value: { projections: {} } })).toBe(true);
@@ -562,5 +573,36 @@ describe("environmentForWorkspace", () => {
       pinnedSessionIds: [],
     };
     expect(environmentForWorkspace(roster, workspace)?.environmentId).toBe("env-1");
+  });
+});
+
+describe("composer sendPrompt wire", () => {
+  it("sends session/prompt with a stable requestId in args", async () => {
+    const { sendPrompt } = await import("../src/wire/composer");
+    const fetchImpl = vi.fn(async (_url, init) => {
+      const body = JSON.parse((init as RequestInit).body as string);
+      expect(body.method).toBe("session/prompt");
+      expect(body.payload.args).toEqual({
+        sessionId: "agent-1",
+        requestId: "prompt-req-1",
+        mode: "steer",
+        content: [{ type: "text", text: "hello" }],
+      });
+      return new Response(
+        JSON.stringify({
+          type: "server-response",
+          rpcId: body.rpcId,
+          result: { ok: true, value: {} },
+        }),
+        { status: 200 },
+      );
+    });
+    const { requestId } = await sendPrompt(
+      "agent-1",
+      [{ type: "text", text: "hello" }],
+      "steer",
+      { requestId: "prompt-req-1", fetchImpl },
+    );
+    expect(requestId).toBe("prompt-req-1");
   });
 });

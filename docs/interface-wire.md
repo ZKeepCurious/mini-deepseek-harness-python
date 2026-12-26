@@ -20,7 +20,7 @@
 
 | 通道 | 载体 | 覆盖范围 | 载体状态码 |
 |---|---|---|---|
-| unary RPC | `POST /api/<endpoint>` | `WebApi.ROUTES` 全部 unary 端点（当前实现 101 条，权威列表见 `miniharness/web/api.py` 的 `ROUTES` 字典；含 `session/*`、`pluginInventory`/`pluginManager`/`pluginMarket`/`pluginRegistryProbe`、`terminal`、`workspace`、`workspaceFiles`、`settings`、`credentials`、`schedule`、`account`、`agentPresets` 等各域）+ `$events/result` 特判 | 401* / 404 / 415 / 400 / 500 / 200 |
+| unary RPC | `POST /api/<endpoint>` | `WebApi.ROUTES` 全部 unary 端点（权威列表见 `miniharness/web/api.py` 的 `ROUTES` 字典；含 `session/*`、`pluginInventory`/`pluginManager`/`pluginMarket`/`pluginRegistryProbe`、`actionCards`、`mcpManager/previewImport`、`terminal`、`workspace`、`workspaceFiles`、`settings`、`credentials`、`schedule`、`account`、`agentPresets` 等各域）+ `$events/result` 特判 | 401* / 404 / 415 / 400 / 500 / 200 |
 | Remote 流 | `WS /api/remote.mux` | `GatewayStreams.stream_kinds` 全部 12 条流：`$events` + `session/follow`/`session/control` + `terminal/retain`/`terminal/attach` + `workspace/follow` + `workspaceFiles/changes` + `job/list`/`job/follow` + `account/watch`/`account/watchExpiry` + `userQuestions/attachWait` | HTTP 401*（升级拒绝）/ WS 关闭码 1003 / 1008 / 1011 |
 | 会话导出 | `GET /api/session.export` | 会话日志 zip 下载 | 401* / 200 / 400 / 404 / 501 / 500 |
 | 文件展示 | `GET`/`HEAD /api/file?path=` | 认证后的绝对路径有界读取（图片/文档） | 401* / 200 / 400 / 403 / 404 / 413 / 499 / 500 |
@@ -667,6 +667,19 @@ Host 插件管理面（上游 `packages/host/plugin-inventory` + `packages/boot/
  readOnlyReason?}`。
 - `pluginManager/setPluginEnabled`（`args:{id, enabled}`）→ 写 profile `cordis.patch.yml`
  并 reconcile；失败回滚；成功 emit `plugin-manager/changed`。
+- `pluginManager/inspect`（`args:{spec, options?}`）→ `accepted` 或 `refused{problem,reason}`。
+ mini 只接受 `path:<绝对目录>` / `python:<模块>`（市场 `python-module:` 同义）；npm/git/tarball
+ 为 `not-a-bundle`。预检不跑脚本。
+- `pluginManager/installBundle`（`args:{spec, enabled?, requestId?, expected?, …}`）→
+ `ChangeResult`；path 复制进 profile `installed-plugins/` 后以无 id 的 `insert`
+ 补丁写入（仅 `{id, disabled}` 不能创建新行）。过程事件
+ `plugin-manager/install-state{requestId,phase}`。`cancelInstall` / `waitForInstall` /
+ `listBundles` 配套。
+- `actionCards/act`（`args:{agentId, cardId, verb, payload?}`）→
+ `accepted|settled|refused|unconfirmed`；`actionCards/describe` 返回当前提案。卡片来自
+ assistant 文本首个 `action-card` 围栏，id 为消息 id。
+- `mcpManager/previewImport`（`args:{path}`）→ `{path, entries[]}`；缺文件
+ `mcp/import-not-found`，相对路径 `mcp/import-invalid`。确认前不启进程。
 - `pluginMarket/listIndexes` / `setIndexes`（`urls` 字符串数组，绝对 http(s) URL）→ 持久化
  用户索引列表；非法 URL → `plugin-market/invalid-index-url`。
 - `pluginMarket/search`（`{url, query?, limit?}`）→ `{url, plugins:[...]}`；索引抓取失败 →
@@ -674,7 +687,10 @@ Host 插件管理面（上游 `packages/host/plugin-inventory` + `packages/boot/
 - `pluginMarket/readEntryDetail`（`{url, name}`）→ 单条插件元数据（含 install 形状；Python
  模块安装为 `source.type: python` 扩展）。
 - `pluginRegistryProbe/fastest`（`{args:{urls}}`）→ `{url, latencyMs}` 或探测失败码。
-- 前端：`webui` 设置与插件相关面板经 `wire` 调用上述端点；npm 安装子进程不在 mini 载体。
+- 前端：`webui` 设置双栏插件页、市场、MCP 预览、行动卡与首启向导经 `wire` 调用上述端点；
+ npm 安装子进程不在 mini 载体。
+- `POST /api/session/uploadFileBinary`：查询 `mediaType` 走图片分支，否则文件流；成功
+ `{receiptId, file|image}`。
 
 ## 5. `$events/result`（HTTP unary 特判端点，`web/server.py` + `web/events.py`）
 `POST /api/$events/result`，body 为 `client-request` 全形，`payload` 恰：
@@ -826,6 +842,10 @@ id → `$events` waterfall → 浏览器经 `$events/result` 结算。
 | `permissions.ts` | §4.14 `permissionPresets/catalog` + 新会话缺省所在命名空间常量 |
 | `terminal.ts` | §4.5 终端 unary（`environment`/`shells`/`create`/`rename`/`close`/`list`）+ `retain`/`attach` 流 |
 | `types.ts` | §2 信封 + §3.1 附件描述符 + 事件/消息/会话类型（镜像 core 模型） |
+| `pluginManager.ts` | §4.15 `pluginManager/listPlugins|setPluginEnabled|inspect|installBundle|cancelInstall|waitForInstall|listBundles` |
+| `pluginMarket.ts` | §4.15 `pluginMarket/listIndexes|setIndexes|search` |
+| `mcp.ts` | §4.15 `mcpManager/previewImport` |
+| `actionCards.ts` | §4.15 `actionCards/act|describe` + 会话投影 `actionCards` |
 
 测试：`webui/tests/wire.test.ts` + `webui/tests/wire-binary.test.ts`（vitest，mock fetch/WS；
 后者走 node 环境解析 multipart）+ `webui/tests/settings.test.tsx`（设置/凭据约定与对话框）+

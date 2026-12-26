@@ -35,8 +35,10 @@ L0–L3 与 core / web / webui 边界见 [architecture.md](architecture.md) 第 
 
 ## 架构与 wire
 
+- **[全景定位（Runtime + 宿主 vs 平台 vs 本体）](landscape.md)** —— 本仓库职责边界、生态总图、与外围集成缝；改架构归属前先读此页。
 - **[架构说明与上游对应](architecture.md)** —— `miniharness/` 目录如何镜像上游包族、模块映射表、依赖方向、公共 API 与教学扩展清单。
 - **[接口约定参考](interface-wire.md)** —— 前后端耦合面：两信封 RPC、`/api/remote.mux`、Remote 帧、`$events`/`$events/result`、审批与用户提问 waterfall、静态承载、会话导出。unary 端点以 `miniharness/web/api.py` 的 `WebApi.ROUTES` 为准；`webui/` 只依赖这份约定。
+- **[Web 宿主生产部署](guides/web-deployment.md)** —— 非回环监听、公开 URL、受信主机、TLS 与 `remoteConnection` 远程登录。
 
 ## 分析报告
 

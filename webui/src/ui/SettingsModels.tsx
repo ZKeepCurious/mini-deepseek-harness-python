@@ -13,13 +13,16 @@ import {
 } from "../wire/llm";
 import { modelBadgeLabel } from "../wire/modelBadge";
 import type { UseModelCatalog } from "../app/useModelCatalog";
+import type { UseSettings } from "../app/useSettings";
 import { SecretMask } from "./SecretMask";
+import { SettingsNamespaceForm } from "./SettingsNamespaceForm";
 
 interface Props {
   models: UseModelCatalog;
+  settings?: UseSettings;
 }
 
-export function SettingsModels({ models }: Props) {
+export function SettingsModels({ models, settings }: Props) {
   const [providers, setProviders] = useState<ConfigurableProvider[]>([]);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [credentials, setCredentials] = useState<CredentialsDescribe>({});
@@ -112,6 +115,14 @@ export function SettingsModels({ models }: Props) {
       <button type="button" className="btn small" disabled={models.loading} onClick={() => void models.refresh()}>
         刷新目录
       </button>
+      {(catalog?.failures ?? []).length > 0 && (
+        <div className="settings-banner warn" role="status">
+          下列提供方目录失败，已保留其余结果：
+          {(catalog?.failures ?? []).map((failure) => (
+            <div key={failure.id}>{failure.name}: {failure.message}</div>
+          ))}
+        </div>
+      )}
       {catalog?.groups.map((group) => (
         <section key={group.id} className="settings-models-group">
           <h3>{group.name}</h3>
@@ -192,6 +203,39 @@ export function SettingsModels({ models }: Props) {
           </div>
         )}
       </section>
+      {(catalog?.auxiliarySlots ?? []).length > 0 && (
+        <section className="settings-models-auxiliary">
+          <h3>辅助模型四槽</h3>
+          <p className="dim">
+            会话标题 / 翻译 / 时间线 / 自动审查。发现失败不覆盖已有配置。
+            {catalog?.auxiliaryAutomatic !== undefined && (
+              <> 自动候选：{JSON.stringify(catalog.auxiliaryAutomatic)}</>
+            )}
+          </p>
+          {(catalog?.auxiliarySlots ?? []).map((slot) => {
+            const label = slot.label?.zh ?? slot.label?.en ?? slot.id;
+            const ns = settings?.snapshot?.namespaces.find((view) => view.ns === slot.settingsNs);
+            return (
+              <div key={slot.id} className="settings-plugin">
+                <div className="settings-plugin-head">
+                  <span>{label}</span>
+                  <span className="dim">{slot.defaultModel} / {slot.defaultEffort}</span>
+                </div>
+                {ns !== undefined && settings !== undefined && (
+                  <div className="settings-plugin-body">
+                    <SettingsNamespaceForm
+                      view={ns}
+                      writable={settings.snapshot?.writable ?? false}
+                      busy={settings.busyNs === ns.ns}
+                      onMutate={settings.mutate}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
     </div>
   );
 }

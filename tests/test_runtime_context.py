@@ -281,6 +281,9 @@ class RetryAdmissionTest(unittest.TestCase):
         attempts = {"n": 0}
 
         def recover(payload, nxt):
+            reason = payload.get("reason") or {}
+            if reason.get("kind") not in ("error", "aborted"):
+                return nxt() if nxt is not None else None
             attempts["n"] += 1
             if attempts["n"] == 1:
                 # step 内变更：context 值变化应被重试准入捕捉；
@@ -289,7 +292,7 @@ class RetryAdmissionTest(unittest.TestCase):
                 svc.section("late", 20, "迟到的节")
                 return {"kind": "retry"}
             return nxt() if nxt is not None else None
-        ctx.on("agent/request-error", recover)
+        ctx.on("agent/request-finish", recover)
 
         loop.followup("你好")
 

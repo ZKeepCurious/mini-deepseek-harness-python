@@ -41,6 +41,7 @@ INT = "int"
 BOOL = "bool"
 OBJ = "object"
 ARR = "array"
+STR_OR_NULL = "str|null"
 
 
 class BoundaryReject(Exception):
@@ -157,13 +158,114 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     },
     "session/control": {},
     "pluginInventory/list": {},
-    # plugin-manager（packages/boot/plugin-manager）：mini 只提供 Loader 条目的
-    # 列举与启用/停用；安装/卸载/市场依赖 npm/pnpm 载体，未提供（见
-    # status/mini-harness/verified-diffs.md）。
+    # plugin-manager（packages/boot/plugin-manager）：列举/启停 + Python
+    # path/python 安装预检；npm/git/tarball 预检拒绝。
     "pluginManager/listPlugins": {},
     "pluginManager/setPluginEnabled": {
         "id": (STR, True),
         "enabled": (BOOL, True),
+    },
+    "pluginManager/inspect": {
+        "spec": (STR, True),
+        "options": (OBJ, False),
+    },
+    "pluginManager/installBundle": {
+        "spec": (STR, True),
+        "enabled": (BOOL, False),
+        "saveExact": (BOOL, False),
+        "requestId": (STR, False),
+        "approvedBuilds": (ARR, False),
+        "registry": (STR, False),
+        "expected": (OBJ, False),
+    },
+    "pluginManager/cancelInstall": {
+        "requestId": (STR, True),
+    },
+    "pluginManager/waitForInstall": {
+        "requestId": (STR, True),
+    },
+    "pluginManager/listBundles": {
+        "names": (ARR, False),
+    },
+    "pluginManager/listVersionExemptions": {},
+    "pluginManager/setVersionExemption": {
+        "packageVersion": (STR, True),
+        "runtimeVersion": (STR, True),
+        "enabled": (BOOL, True),
+        "acceptRisk": (BOOL, False),
+    },
+    "pluginManager/registries": {},
+    "pluginManager/listVersions": {
+        "name": (STR, True),
+        "registry": (STR, False),
+    },
+    "pluginManager/readBundleDetail": {
+        "name": (STR, True),
+        "language": (STR, True),
+        "options": (OBJ, False),
+    },
+    "pluginManager/removeBundle": {
+        "name": (STR, True),
+    },
+    "pluginManager/setBundleEnabled": {
+        "name": (STR, True),
+        "enabled": (BOOL, True),
+    },
+    "pluginManager/updateBundle": {
+        "name": (STR, True),
+        "version": (STR, True),
+        "registry": (STR, False),
+        "spec": (STR, False),
+        "requestId": (STR, False),
+        "approvedBuilds": (ARR, False),
+    },
+    "remoteConnection/status": {
+        "id": (STR_OR_NULL, True),
+    },
+    "remoteConnection/create": {},
+    "remoteConnection/loginUrl": {},
+    "remoteConnection/cancel": {
+        "id": (STR, True),
+    },
+    "remoteConnection/pairingRequests": {},
+    "remoteConnection/decidePairing": {
+        "id": (STR, True),
+        "decision": (STR, True),
+    },
+    "actionCards/act": {
+        "agentId": (STR, True),
+        "cardId": (STR, True),
+        "verb": (STR, True),
+        "payload": (OBJ, False),
+    },
+    "actionCards/describe": {
+        "agentId": (STR, True),
+        "cardId": (STR, True),
+    },
+    "mcpManager/previewImport": {
+        "path": (STR, True),
+    },
+    "mcpManager/probe": {
+        "name": (STR, True),
+    },
+    "mcpManager/restart": {
+        "name": (STR, True),
+    },
+    "subagents/prompt": {
+        "requestId": (STR, True),
+        "childSessionId": (STR, True),
+        "delivery": (STR, True),
+        "content": (ARR, True),
+        "clientTimeZone": (STR, False),
+    },
+    "subagents/interruptByUser": {
+        "childSessionId": (STR, True),
+    },
+    "subagents/selectModelByUser": {
+        "childSessionId": (STR, True),
+        "provider": (STR, True),
+        "model": (STR, True),
+        "reasoningEffort": (STR, False),
     },
     "pluginMarket/listIndexes": {},
     "pluginMarket/setIndexes": {
@@ -563,6 +665,8 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
 def _check(kind: str, value: Any) -> bool:
     if kind == STR:
         return isinstance(value, str)
+    if kind == STR_OR_NULL:
+        return value is None or isinstance(value, str)
     if kind == INT:
         return isinstance(value, int) and not isinstance(value, bool)
     if kind == BOOL:

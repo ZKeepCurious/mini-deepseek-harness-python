@@ -1392,6 +1392,163 @@ class SubagentContinuationManager:
             "user" if authority.get("kind") == "user" else "parent", keep_inbox=True,
         )
 
+    def prompt_by_user(
+        self,
+        child_id: str,
+        *,
+        request_id: str,
+        content: list,
+        delivery: str,
+        parent_session_id: str,
+        client_time_zone: str | None = None,
+    ) -> str:
+        """浏览器子代理 prompt（上游 subagent/index.ts prompt + deliverPrompt）。"""
+        if delivery not in ("queue", "steer"):
+            raise SubagentError(
+                f'invalid delivery {delivery!r}; expected "queue" or "steer"',
+                "SUBAGENT_ERROR",
+            )
+        info = self.persistence.inspect(child_id)
+        meta = info.get("meta")
+        if not isinstance(meta, dict) or meta.get("parentSession") != parent_session_id:
+            raise SubagentError(
+                f'subagent "{child_id}" belongs to another parent session', "UNAUTHORIZED",
+            )
+        if parent_session_id != self.parent.id:
+            raise SubagentError(
+                f'subagent "{child_id}" belongs to another parent session', "UNAUTHORIZED",
+            )
+        descriptor = fold_subagent_descriptor(info.get("events") or [])
+        if descriptor is None or descriptor.get("mode") != "continuable":
+            raise SubagentError("subagent cannot be resumed", "NOT_RESUMABLE")
+        source: dict[str, Any] = {"kind": "user", "rpcId": request_id}
+        if client_time_zone is not None:
+            source["clientTimeZone"] = client_time_zone
+        blocks = [block for block in content if isinstance(block, dict)]
+        msg = create_message("user", blocks, source)
+        self.assert_admitting(self.parent)
+        self._acquire_ownership(self.parent, child_id)
+        try:
+            activation = self._get_or_resume(child_id, self.parent)
+        except BaseException:
+            self._release_ownership(child_id)
+            raise
+        msg["content"] = self._admit_child_prompt(
+            self.parent, activation, child_id, msg.get("content") or [])
+        loop = activation["loop"]
+
+        def send() -> None:
+            if delivery == "steer":
+                if loop.status == "idle" or loop._driver is not None:
+                    loop.steer(msg)
+                else:
+                    loop.inbox.append("next-step", msg)
+            else:
+                loop.followup(msg)
+
+        if self.parent._driver is not None:
+            self.parent._loop.call_soon_threadsafe(
+                self._user_prompt_on_loop, child_id, activation, msg, send,
+            )
+        else:
+            self._admit(child_id, activation, msg, self.parent, send)
+            try:
+                loop._pump_sync_facade()
+            except Exception:
+                pass
+            finally:
+                self._settle(child_id, activation)
+        return msg["id"]
+
+    def _user_prompt_on_loop(self, child_id: str, activation: dict, msg: dict,
+                             send: Callable[[], None]) -> None:
+        """driver 父下的浏览器 prompt 提交（同 _submit_on_loop，自定义 send）。"""
+        parent = self.parent
+        if self._activations.get(child_id) is not activation or activation.get("disposal") is not None:
+            activation = self._get_or_resume(child_id, parent)
+        if not activation["watched"]:
+            activation["watched"] = True
+            activation["poke"] = asyncio.Event()
+            activation["loop"].start_driver()
+            activation["loop"].on_message_claimed(self._claimed_hook(child_id))
+            activation["watcher"] = asyncio.ensure_future(self._watch_settlement(child_id))
+        self._acquire_ownership(parent, child_id)
+        self._admit_waking(activation, msg["id"], send)
+        activation["announced"] = True
+        activation["status"] = "running"
+
+    def select_model_by_user(
+        self,
+        child_id: str,
+        selection: dict[str, Any],
+        *,
+        parent_session_id: str,
+    ) -> dict:
+        """浏览器为可继续子代理选择模型（上游 selectModelByUser）。"""
+        info = self.persistence.inspect(child_id)
+        meta = info.get("meta")
+        if not isinstance(meta, dict) or meta.get("parentSession") != parent_session_id:
+            raise SubagentError(
+                f'subagent "{child_id}" belongs to another parent session', "UNAUTHORIZED",
+            )
+        if parent_session_id != self.parent.id:
+            raise SubagentError(
+                f'subagent "{child_id}" belongs to another parent session', "UNAUTHORIZED",
+            )
+        events = info.get("events") or []
+        descriptor = fold_subagent_descriptor(events)
+        if descriptor is None or descriptor.get("mode") != "continuable":
+            raise SubagentError("subagent does not support model selection", "NOT_RESUMABLE")
+        provider = selection.get("provider")
+        model = selection.get("model")
+        if not isinstance(provider, str) or not isinstance(model, str):
+            raise SubagentError("model selection requires provider and model", "MODEL_UNAVAILABLE")
+        llm = self.parent.ctx.get("llm")
+        if llm is None or not llm.is_model_in_catalog(provider, model):
+            raise SubagentError(
+                f'provider "{provider}" does not list model "{model}"', "MODEL_UNAVAILABLE",
+            )
+        resolved: dict[str, Any] = {"provider": provider, "model": model}
+        effort = selection.get("reasoningEffort")
+        if effort is not None:
+            resolved["reasoningEffort"] = effort
+        activation = self._activations.get(child_id)
+        if activation is not None:
+            session = activation["loop"].session
+            start = len(session.events)
+            session.append("model/selection", dict(resolved))
+            self._persist_delta(session, start)
+            route_desc = self._descriptor_for_route(session, descriptor)
+            activation["loop"].adapter = self._resolve_adapter(route_desc)
+            activation["descriptor"] = route_desc
+            return {"selected": resolved}
+        child_session = Session(child_id, seed=events, meta=dict(meta), mode="restore")
+        start = len(child_session.events)
+        child_session.append("model/selection", dict(resolved))
+        self._persist_delta(child_session, start)
+        return {"selected": resolved}
+
+    def _descriptor_for_route(self, child_session: Session, descriptor: dict) -> dict:
+        merged = dict(descriptor)
+        for event in reversed(child_session.events):
+            if event.get("type") != "model/selection":
+                continue
+            data = event.get("data")
+            if not isinstance(data, dict):
+                break
+            if isinstance(data.get("provider"), str):
+                merged["agentProvider"] = data["provider"]
+            if isinstance(data.get("model"), str):
+                merged["agentModel"] = data["model"]
+            if "reasoningEffort" in data:
+                value = data["reasoningEffort"]
+                if value is None:
+                    merged.pop("agentReasoningEffort", None)
+                elif isinstance(value, str):
+                    merged["agentReasoningEffort"] = value
+            break
+        return merged
+
     def steer_host_subagent(self, child_id: str, content: list,
                             source: dict | None = None) -> str:
         """team 域可信投递（镜像上游 steerHostSubagentPrompt，delivery 'steer'）。
@@ -1696,8 +1853,9 @@ class SubagentContinuationManager:
                     reg.register(tool)
         reg.register(self._report_tool(child_id))
 
+        route_desc = self._descriptor_for_route(child_session, descriptor)
         child = AgentLoop(
-            child_session, self._resolve_adapter(descriptor), reg, child_ctx,
+            child_session, self._resolve_adapter(route_desc), reg, child_ctx,
             system_prompt=(persona_prefix if selected_preset is not None
                            else parent.system_prompt),
             max_steps=parent.max_steps,

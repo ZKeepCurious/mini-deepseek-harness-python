@@ -48,6 +48,7 @@ from ..attachment.types import (
     ImageAttachmentRef,
 )
 from ..core.agent_loop.agent import AgentLoop
+from ..core.agent_loop.factory import install_agent_loop_factory
 from ..core.agent_loop.resident_loop import run_on_resident
 from ..core.scope import Context
 from ..core.session import SESSION_FORMAT_VERSION, Session, thaw
@@ -140,6 +141,60 @@ class _Reject(Exception):
         self.code = code
         self.message = message
         self.details = details or {}
+
+
+def _subagent_prompt_failure(error: BaseException, child_id: str) -> _Reject:
+    from ..attachment.admission import SubagentAttachmentInvalidError, SubagentFileUnsupportedError
+    from ..seams.subagent.continuation import SubagentError
+
+    if isinstance(error, (SubagentAttachmentInvalidError, SubagentFileUnsupportedError)):
+        reason = getattr(error, "reason", None) or ""
+        return _Reject("subagent/attachment-invalid", error.message, {"reason": reason})
+    if isinstance(error, SubagentError):
+        code = error.code
+        if code == "NOT_RESUMABLE":
+            return _Reject("subagent/not-resumable", "subagent cannot be resumed",
+                           {"childSessionId": child_id})
+        if code == "UNAUTHORIZED":
+            return _Reject("subagent/unauthorized",
+                           "subagent membership in the active tree could not be verified",
+                           {"childSessionId": child_id})
+        if code in ("DRAINING", "ACTIVATION_CLOSING", "ACTIVATION_LIMIT_REACHED",
+                    "CONTINUATION_UNAVAILABLE", "PERSISTENCE_UNAVAILABLE"):
+            return _Reject("subagent/delivery-unavailable",
+                           "subagent follow-up is temporarily unavailable",
+                           {"childSessionId": child_id})
+    return _Reject("gateway/internal", "subagent prompt failed", {})
+
+
+def _subagent_model_failure(error: BaseException, child_id: str) -> _Reject:
+    from ..seams.subagent.continuation import SubagentError
+
+    if isinstance(error, SubagentError):
+        code = error.code
+        if code == "MODEL_UNAVAILABLE":
+            return _Reject("subagent/model-unavailable",
+                           "the selected subagent model is unavailable; choose another model or retry",
+                           {"childSessionId": child_id})
+        if code == "UNAUTHORIZED":
+            return _Reject("subagent/unauthorized", "subagent model selection is not authorized",
+                           {"childSessionId": child_id})
+        if code in ("NOT_RESUMABLE", "UNSUPPORTED_CAPABILITY", "NOT_CONTINUABLE"):
+            return _Reject("subagent/not-resumable", "subagent does not support model selection",
+                           {"childSessionId": child_id})
+        if code in ("DRAINING", "ACTIVATION_CLOSING", "CONTINUATION_UNAVAILABLE",
+                    "PERSISTENCE_UNAVAILABLE"):
+            return _Reject("subagent/model-selection-unavailable",
+                           "subagent model selection is temporarily unavailable",
+                           {"childSessionId": child_id})
+        if code == "PERSISTENCE_UNCONFIRMED":
+            return _Reject(
+                "subagent/model-selection-unconfirmed",
+                "the child model choice may have changed, but persistence is unconfirmed; "
+                "reload its state before retrying",
+                {"childSessionId": child_id},
+            )
+    return _Reject("gateway/internal", "subagent model selection failed", {})
 
 
 def _require_id(payload: dict, key: str) -> str:
@@ -519,6 +574,11 @@ class WebApi:
 
             SessionQuery(ctx, persistence=ctx.get("sessionPersistence"))
         install_agents(ctx)
+        install_agent_loop_factory(ctx, adapter, self.tools)
+        from ..llm.registry import install_llm
+        from ..llm.auxiliary_model import install_auxiliary_model
+        install_llm(ctx, adapter)
+        install_auxiliary_model(ctx)
         # 上游 web-app 组合挂 jobs-local + tool-jobs；缺省时装配注册表与 controller，
         # 闭合 `job/list` / `job/follow` / `job/kill` Remote 面（control wire 已不承载 jobs）。
         if ctx.get("jobs") is None:
@@ -589,8 +649,15 @@ class WebApi:
         from .policy_env import apply_env_remote_access_policies
 
         install_peer_registry(ctx)
+        from .remote_connection import install_remote_connection
+
+        install_remote_connection(ctx)
         self._dispose_remote_policies = apply_env_remote_access_policies(ctx)
         self._agents: dict[str, AgentLoop] = {}
+        self._subagent_managers: dict[str, Any] = {}
+        from ..mcp.manager import install_mcp_manager
+
+        install_mcp_manager(ctx)
         # selectModel 记录（advisory：单适配器部署回落恒单模型，不驱动路由）
         self._selections: dict[str, dict] = {}
         # GatewayStreams：Remote 方法面（$events + follow/control + 审批桥）；
@@ -629,6 +696,33 @@ class WebApi:
         "pluginInventory/list": "plugin_inventory",
         "pluginManager/listPlugins": "plugin_manager_list",
         "pluginManager/setPluginEnabled": "plugin_manager_set_enabled",
+        "pluginManager/inspect": "plugin_manager_inspect",
+        "pluginManager/installBundle": "plugin_manager_install_bundle",
+        "pluginManager/cancelInstall": "plugin_manager_cancel_install",
+        "pluginManager/waitForInstall": "plugin_manager_wait_for_install",
+        "pluginManager/listBundles": "plugin_manager_list_bundles",
+        "pluginManager/listVersionExemptions": "plugin_manager_list_version_exemptions",
+        "pluginManager/setVersionExemption": "plugin_manager_set_version_exemption",
+        "pluginManager/registries": "plugin_manager_registries",
+        "pluginManager/listVersions": "plugin_manager_list_versions",
+        "pluginManager/readBundleDetail": "plugin_manager_read_bundle_detail",
+        "pluginManager/removeBundle": "plugin_manager_remove_bundle",
+        "pluginManager/setBundleEnabled": "plugin_manager_set_bundle_enabled",
+        "pluginManager/updateBundle": "plugin_manager_update_bundle",
+        "remoteConnection/status": "remote_connection_status",
+        "remoteConnection/create": "remote_connection_create",
+        "remoteConnection/loginUrl": "remote_connection_login_url",
+        "remoteConnection/cancel": "remote_connection_cancel",
+        "remoteConnection/pairingRequests": "remote_connection_pairing_requests",
+        "remoteConnection/decidePairing": "remote_connection_decide_pairing",
+        "actionCards/act": "action_cards_act",
+        "actionCards/describe": "action_cards_describe",
+        "mcpManager/previewImport": "mcp_preview_import",
+        "mcpManager/probe": "mcp_manager_probe",
+        "mcpManager/restart": "mcp_manager_restart",
+        "subagents/prompt": "subagents_prompt",
+        "subagents/interruptByUser": "subagents_interrupt_by_user",
+        "subagents/selectModelByUser": "subagents_select_model_by_user",
         "pluginMarket/listIndexes": "plugin_market_list_indexes",
         "pluginMarket/setIndexes": "plugin_market_set_indexes",
         "pluginMarket/search": "plugin_market_search",
@@ -757,15 +851,27 @@ class WebApi:
     # ---------- 装配 ----------
 
     def _attach(self, session: Session) -> AgentLoop:
-        loop = AgentLoop(session, self.adapter, self.tools, self.ctx)
-        loop.publish()
+        """经 `ctx.agents` 工厂挂 loop（createFromData / resume），不再直接构造。"""
+        agents = self.ctx.get("agents")
+        live = agents.get(session.session_id) if agents is not None else None
+        if live is not None:
+            self._agents[session.session_id] = live
+            self.approvals.install(live)
+            self.questions.install(live)
+            return live
+        store = self.ctx.get("sessions")
+        in_store = store is not None and store.get(session.session_id) is session
+        if in_store:
+            handle = agents.resume({"resumeSessionId": session.session_id})
+        else:
+            handle = agents.create_from_data(session)
+        loop = handle["agent"]
         self._agents[session.session_id] = loop
         self.approvals.install(loop)
         self.questions.install(loop)
         try:
             loop.start_driver()
         except RuntimeError:
-            # 事件循环未运行：driver 首次 prompt 时惰性启动（离线装配兜底）
             pass
         return loop
 
@@ -883,6 +989,279 @@ class WebApi:
     def plugin_manager_set_enabled(self, payload: dict) -> dict:
         return self._plugin_manager().set_plugin_enabled(
             payload["id"], payload["enabled"])
+
+    def plugin_manager_inspect(self, payload: dict) -> dict:
+        return self._plugin_manager().inspect(
+            payload["spec"], payload.get("options"))
+
+    def plugin_manager_install_bundle(self, payload: dict) -> dict:
+        options = {
+            key: payload[key]
+            for key in ("enabled", "saveExact", "requestId", "approvedBuilds",
+                        "registry", "expected")
+            if key in payload
+        }
+        return self._plugin_manager().install_bundle(payload["spec"], options)
+
+    def plugin_manager_cancel_install(self, payload: dict) -> dict:
+        return self._plugin_manager().cancel_install(payload["requestId"])
+
+    def plugin_manager_wait_for_install(self, payload: dict) -> dict:
+        return self._plugin_manager().wait_for_install(payload["requestId"])
+
+    def plugin_manager_list_bundles(self, payload: dict) -> list[dict]:
+        return self._plugin_manager().list_bundles(payload.get("names"))
+
+    def plugin_manager_list_version_exemptions(self, payload: dict) -> dict:
+        return self._plugin_manager().list_version_exemptions()
+
+    def plugin_manager_set_version_exemption(self, payload: dict) -> dict:
+        return self._plugin_manager().set_version_exemption(
+            payload["packageVersion"],
+            payload["runtimeVersion"],
+            payload["enabled"],
+            payload.get("acceptRisk", False),
+        )
+
+    def plugin_manager_registries(self, payload: dict) -> dict:
+        return self._plugin_manager().registries()
+
+    def plugin_manager_list_versions(self, payload: dict) -> dict:
+        options = {"registry": payload["registry"]} if "registry" in payload else None
+        return self._plugin_manager().list_versions(
+            payload["name"], options)
+
+    def plugin_manager_read_bundle_detail(self, payload: dict) -> dict:
+        from ..boot.plugin_manager import PluginManagerRemoteError
+
+        options = None
+        if "options" in payload:
+            options = payload["options"]
+        try:
+            return self._plugin_manager().read_bundle_detail(
+                payload["name"], payload["language"], options)
+        except PluginManagerRemoteError as error:
+            raise _Reject(error.code, error.message, error.details) from error
+
+    def plugin_manager_remove_bundle(self, payload: dict) -> dict:
+        return self._plugin_manager().remove_bundle(payload["name"])
+
+    def plugin_manager_set_bundle_enabled(self, payload: dict) -> dict:
+        return self._plugin_manager().set_bundle_enabled(
+            payload["name"], payload["enabled"])
+
+    def plugin_manager_update_bundle(self, payload: dict) -> dict:
+        options = {
+            key: payload[key]
+            for key in ("registry", "spec", "requestId", "approvedBuilds")
+            if key in payload
+        }
+        return self._plugin_manager().update_bundle(
+            payload["name"], payload["version"], options or None)
+
+    def _remote_connection(self):
+        service = self.ctx.get("remoteConnection")
+        if service is None:
+            raise _Reject("gateway/invocation-unavailable",
+                          "remote connection is not installed", {})
+        return service
+
+    def _remote_connection_call(self, operation):
+        from .remote_connection_errors import RemoteConnectionError
+
+        try:
+            return operation()
+        except RemoteConnectionError as error:
+            raise _Reject(error.code, error.message, error.details) from error
+
+    def remote_connection_status(self, payload: dict) -> dict:
+        ticket_id = payload["id"] if "id" in payload else None
+        return self._remote_connection_call(
+            lambda: self._remote_connection().status(ticket_id))
+
+    def remote_connection_create(self, payload: dict) -> dict:
+        return self._remote_connection_call(
+            lambda: self._remote_connection().create())
+
+    def remote_connection_login_url(self, payload: dict) -> str:
+        return self._remote_connection_call(
+            lambda: self._remote_connection().login_url())
+
+    def remote_connection_cancel(self, payload: dict) -> str:
+        return self._remote_connection_call(
+            lambda: self._remote_connection().cancel(payload["id"]))
+
+    def remote_connection_pairing_requests(self, payload: dict) -> dict:
+        return self._remote_connection_call(
+            lambda: self._remote_connection().pairing_requests())
+
+    def remote_connection_decide_pairing(self, payload: dict) -> str:
+        return self._remote_connection_call(
+            lambda: self._remote_connection().decide_pairing(
+                payload["id"], payload["decision"]))
+
+    def _action_cards(self):
+        service = self.ctx.get("actionCards")
+        if service is None:
+            raise _Reject("gateway/invocation-unavailable",
+                          "action cards are not installed", {})
+        return service
+
+    def action_cards_act(self, payload: dict) -> dict:
+        agent = self.resolve_terminal_agent(payload.get("agentId"))
+        return self._remote_call(lambda: run_on_resident(self._action_cards().act(
+            agent, payload["cardId"], payload["verb"], payload.get("payload"))))
+
+    def action_cards_describe(self, payload: dict) -> dict | None:
+        agent = self.resolve_terminal_agent(payload.get("agentId"))
+        return self._action_cards().describe(agent, payload["cardId"])
+
+    def mcp_preview_import(self, payload: dict) -> dict:
+        from ..mcp.import_config import preview_mcp_import
+        try:
+            return preview_mcp_import(payload["path"])
+        except FileNotFoundError as error:
+            raise _Reject("mcp/import-not-found", str(error),
+                          {"path": payload.get("path")}) from error
+        except ValueError as error:
+            raise _Reject("mcp/import-invalid", str(error),
+                          {"path": payload.get("path")}) from error
+
+    def mcp_manager_probe(self, payload: dict) -> dict:
+        name = payload.get("name")
+        if not isinstance(name, str) or name == "":
+            raise _Reject("gateway/bad-request", "name must not be empty", {})
+        manager = self.ctx.get("mcpManager")
+        if manager is None:
+            raise _Reject("gateway/invocation-unavailable", "mcp manager is not installed", {})
+        try:
+            return manager.probe(name)
+        except KeyError as error:
+            raise _Reject("gateway/bad-request", str(error), {"name": name}) from error
+
+    def mcp_manager_restart(self, payload: dict) -> None:
+        name = payload.get("name")
+        if not isinstance(name, str) or name == "":
+            raise _Reject("gateway/bad-request", "name must not be empty", {})
+        manager = self.ctx.get("mcpManager")
+        if manager is None:
+            raise _Reject("gateway/invocation-unavailable", "mcp manager is not installed", {})
+        try:
+            manager.restart(name)
+        except KeyError as error:
+            raise _Reject("gateway/bad-request", str(error), {"name": name}) from error
+
+    def _subagent_manager(self, parent_loop: AgentLoop):
+        from ..seams.subagent.continuation import SubagentContinuationManager
+
+        persistence = self.ctx.get("sessionPersistence")
+        if persistence is None:
+            raise _Reject("gateway/invocation-unavailable",
+                          "subagent continuation requires session persistence", {})
+        mgr = self._subagent_managers.get(parent_loop.id)
+        if mgr is None:
+            mgr = SubagentContinuationManager(parent_loop, persistence)
+            self._subagent_managers[parent_loop.id] = mgr
+        elif mgr._live.get(parent_loop.id) is not parent_loop:
+            mgr = SubagentContinuationManager(parent_loop, persistence)
+            self._subagent_managers[parent_loop.id] = mgr
+        else:
+            mgr._live[parent_loop.id] = parent_loop
+        return mgr
+
+    def _subagent_parent_context(self, child_id: str) -> tuple[str, AgentLoop]:
+        persistence = self.ctx.get("sessionPersistence")
+        if persistence is None:
+            raise _Reject("subagent/not-found", "subagent is unavailable",
+                          {"childSessionId": child_id})
+        info = persistence.inspect(child_id)
+        meta = info.get("meta")
+        if not isinstance(meta, dict):
+            raise _Reject("subagent/not-found", "subagent is unavailable",
+                          {"childSessionId": child_id})
+        parent_id = meta.get("parentSession")
+        if not isinstance(parent_id, str) or parent_id == "":
+            raise _Reject("subagent/not-found", "subagent is unavailable",
+                          {"childSessionId": child_id})
+        found = self._agent_for(parent_id)
+        if found is None:
+            raise _Reject("subagent/not-found", "subagent is unavailable",
+                          {"childSessionId": child_id, "parentSessionId": parent_id})
+        return parent_id, found[1]
+
+    def subagents_prompt(self, payload: dict) -> dict:
+        child_id = _require_id(payload, "childSessionId")
+        request_id = _require_id(payload, "requestId")
+        delivery = payload.get("delivery")
+        if delivery not in ("queue", "steer"):
+            raise _Reject("gateway/bad-request",
+                          'delivery must be one of "queue", "steer"', {})
+        content = payload.get("content")
+        if not isinstance(content, list) or not content:
+            raise _Reject("gateway/bad-request",
+                          "content must be a non-empty array of PromptContentPart", {})
+        if not any(isinstance(part, dict) and part.get("type") != "text" or
+                   (part.get("text") or "").strip() for part in content):
+            raise _Reject("gateway/bad-request",
+                          "prompt content must include non-whitespace text or an attachment", {})
+        client_time_zone = payload.get("clientTimeZone")
+        canonical_tz = None
+        if client_time_zone is not None:
+            canonical_tz = canonical_client_time_zone(client_time_zone)
+            if canonical_tz is None:
+                raise _Reject("subagent/invalid-time-zone",
+                              "clientTimeZone must be UTC or a valid IANA Area/Location name",
+                              {"value": client_time_zone})
+        parent_id, parent_loop = self._subagent_parent_context(child_id)
+        mgr = self._subagent_manager(parent_loop)
+        try:
+            message_id = mgr.prompt_by_user(
+                child_id,
+                request_id=request_id,
+                content=content,
+                delivery=delivery,
+                parent_session_id=parent_id,
+                client_time_zone=canonical_tz,
+            )
+        except Exception as error:  # noqa: BLE001
+            raise _subagent_prompt_failure(error, child_id) from error
+        return {"messageId": message_id}
+
+    def subagents_interrupt_by_user(self, payload: dict) -> dict:
+        child_id = _require_id(payload, "childSessionId")
+        parent_id, parent_loop = self._subagent_parent_context(child_id)
+        mgr = self._subagent_manager(parent_loop)
+        try:
+            mgr.interrupt(child_id, {"kind": "user", "parentSessionId": parent_id})
+        except Exception as error:  # noqa: BLE001
+            from ..seams.subagent.continuation import SubagentError
+            if isinstance(error, SubagentError) and error.code == "UNAUTHORIZED":
+                raise _Reject("subagent/unauthorized",
+                              "subagent membership in the active tree could not be verified",
+                              {"childSessionId": child_id}) from error
+            raise _Reject("gateway/internal", "subagent interrupt failed", {}) from error
+        return {"accepted": True}
+
+    def subagents_select_model_by_user(self, payload: dict) -> dict:
+        child_id = _require_id(payload, "childSessionId")
+        provider = payload.get("provider")
+        model = payload.get("model")
+        if not isinstance(provider, str) or provider == "":
+            raise _Reject("gateway/bad-request", "provider must not be empty", {})
+        if not isinstance(model, str) or model == "":
+            raise _Reject("gateway/bad-request", "model must not be empty", {})
+        selection: dict[str, Any] = {"provider": provider, "model": model}
+        effort = payload.get("reasoningEffort")
+        if effort is not None:
+            selection["reasoningEffort"] = effort
+        parent_id, parent_loop = self._subagent_parent_context(child_id)
+        mgr = self._subagent_manager(parent_loop)
+        try:
+            return mgr.select_model_by_user(
+                child_id, selection, parent_session_id=parent_id,
+            )
+        except Exception as error:  # noqa: BLE001
+            raise _subagent_model_failure(error, child_id) from error
 
     # ---------- pluginMarket / pluginRegistryProbe（Python 索引面） ----------
 

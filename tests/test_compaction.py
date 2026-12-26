@@ -46,9 +46,23 @@ class ResolveConfigTest(unittest.TestCase):
         self.assertIsNone(c["retainTokens"])
         self.assertEqual(c["headroomTokens"], 65536)
         self.assertEqual(c["maxTokens"], 65536)  # 缺省取 headroomTokens，不再固定 8192
-        self.assertEqual(c["compactionRetries"], 1)
+        self.assertFalse(c["retainTail"])
+        self.assertEqual(c["quoteRatio"], 0.16)
+        self.assertEqual(c["quoteTokens"], 32768)
+        self.assertFalse(c["quoteBeforeSummary"])
+        self.assertFalse(c["includeFailedToolCalls"])
+        self.assertEqual(c["minSummaryTokens"], 16384)
+        self.assertEqual(c["maxSummaryOmissions"], 3)
+        self.assertEqual(c["maxPressureFailures"], 3)
         self.assertEqual(c["maxOverflowRetries"], 1)
         self.assertTrue(c["auto"])
+        self.assertNotIn("compactionRetries", c)
+
+    def test_compaction_retries_rejected(self):
+        with self.assertRaises(ValueError) as cm:
+            resolve_config({"compactionRetries": 1})
+        self.assertIn("unknown key", str(cm.exception))
+        self.assertIn("compactionRetries", str(cm.exception))
 
     def test_unknown_key_rejected(self):
         with self.assertRaises(ValueError):
@@ -60,9 +74,13 @@ class ResolveConfigTest(unittest.TestCase):
 
     def test_retain_ratio_must_be_below_threshold(self):
         with self.assertRaises(ValueError):
-            resolve_config({"retainRatio": 0.9})
+            resolve_config({"retainTail": True, "retainRatio": 0.9})
         with self.assertRaises(ValueError):
-            resolve_config({"retainRatio": 0.8})
+            resolve_config({"retainTail": True, "retainRatio": 0.8})
+        # retainTail 缺省 false：不校验 ratio 相对阈值
+        c = resolve_config({"retainRatio": 0.9})
+        self.assertFalse(c["retainTail"])
+        self.assertEqual(c["retainRatio"], 0.9)
 
     def test_bad_types(self):
         with self.assertRaises(ValueError):
@@ -97,12 +115,18 @@ class ResolveSpecTest(unittest.TestCase):
     def test_default_conversion(self):
         spec = resolve_spec(self._policy(), 1000, 0)
         self.assertEqual(spec["thresholdTokens"], 800)
+        self.assertEqual(spec["retainTokens"], 0)
+        self.assertEqual(spec["quoteTokens"], 160)
+
+    def test_retain_tail_scales_retain_tokens(self):
+        spec = resolve_spec(self._policy(retainTail=True), 1000, 0)
         self.assertEqual(spec["retainTokens"], 160)
+        self.assertEqual(spec["quoteTokens"], 0)
 
     def test_reserved_completion_tokens_subtract_from_both_budgets(self):
         # messageBudget = 1000 - 200 = 800；threshold = min(800, 800 - 0) = 800
         # retain = floor(800 × 0.16) = 128
-        spec = resolve_spec(self._policy(), 1000, 200)
+        spec = resolve_spec(self._policy(retainTail=True), 1000, 200)
         self.assertEqual(spec["thresholdTokens"], 800)
         self.assertEqual(spec["retainTokens"], 128)
 
@@ -133,10 +157,10 @@ class ResolveSpecTest(unittest.TestCase):
 
     def test_retain_tokens_above_threshold_rejected(self):
         with self.assertRaises(TargetPressureConfigError):
-            resolve_spec(self._policy(retainTokens=900), 1000, 0)
+            resolve_spec(self._policy(retainTail=True, retainTokens=900), 1000, 0)
 
     def test_explicit_retain_tokens(self):
-        spec = resolve_spec(self._policy(retainTokens=100), 1000, 0)
+        spec = resolve_spec(self._policy(retainTail=True, retainTokens=100), 1000, 0)
         self.assertEqual(spec["retainTokens"], 100)
 
 
@@ -176,7 +200,7 @@ class _SummaryAdapter(LlmAdapter):
     model = "fake-model"
     retry_policy = None
 
-    def __init__(self, text: str = "压缩摘要内容。", context_window: int | None = 1000,
+    def __init__(self, text: str = "压缩摘要内容。", context_window: int | None = None,
                  fail_times: int = 0, fail_code: str = "CONTEXT_WINDOW_EXCEEDED"):
         self.text = text
         self.context_window = context_window
@@ -284,6 +308,8 @@ class CompactSurfaceRegionTest(unittest.TestCase):
         self.assertIn("浓缩要点。", checkpoint_text)
         self.assertIn("回复 19", msgs[1]["content"][0]["text"])
         self.assertEqual(result["shadowedSeqs"][0], first)
+        self.assertIn("<recent-messages>", checkpoint_text)
+        self.assertIn("[User]", checkpoint_text)
 
     def test_requires_open_turn(self):
         session = Session("c3")
@@ -381,10 +407,13 @@ class EnginePressureTest(unittest.TestCase):
     def setUp(self):
         self.ctx = Context(name="root")
         self.session = Session("e1")
-        self.adapter = _SummaryAdapter(context_window=100)  # 阈值 80 token
+        self.adapter = _SummaryAdapter(context_window=128_000)
         self.agent = _agent(self.session, self.adapter, self.ctx)
-        # headroomTokens=0：小窗口测试不被缺省 65536 headroom 抬出压力预算
-        self.engine = CompactionEngine(self.ctx, {"headroomTokens": 0, "maxTokens": 1000})
+        # 大窗口保证摘要 fittedOutputCap；低 thresholdRatio 让 20 回合即可触发压力
+        self.engine = CompactionEngine(self.ctx, {
+            "thresholdRatio": 0.002, "headroomTokens": 0, "maxTokens": 8192,
+            "minSummaryTokens": 16,
+        })
 
     def test_below_threshold_no_compaction(self):
         _seed_history(self.session, n=2)
@@ -394,7 +423,6 @@ class EnginePressureTest(unittest.TestCase):
                          [e["type"] for e in self.session.events])
 
     def test_above_threshold_compacts(self):
-        self.adapter.context_window = 250  # 阈值 200：日志底层开销约 144，压缩后应低于阈值
         _seed_history(self.session, n=20)
         result = asyncio.run(self.engine.compact_if_needed(self.agent, "pressure"))
         self.assertIsNotNone(result)
@@ -418,7 +446,11 @@ class EngineOverflowRecoveryTest(unittest.TestCase):
     def _setup(self, adapter, max_overflow_retries=1, auto=True, n=10):
         ctx = Context(name="root")
         apply_retry_planner(ctx)
-        install_compaction(ctx, {"maxOverflowRetries": max_overflow_retries, "auto": auto})
+        install_compaction(ctx, {
+            "maxOverflowRetries": max_overflow_retries, "auto": auto,
+            "headroomTokens": 0, "maxTokens": 8192, "minSummaryTokens": 16,
+        })
+        adapter.context_window = 128_000
         session = Session("e2")
         # 旧回合足够多，确保被遮蔽区间（~n*2 条消息）大于检查点框架开销（~104 token）
         _seed_history(session, n=n)  # 旧回合：溢出恢复有可压缩的区间
@@ -708,7 +740,7 @@ class ModelPoliciesConfigTest(unittest.TestCase):
 
     def test_model_policies_retain_ratio_above_global_threshold_rejected(self):
         with self.assertRaises(ValueError):
-            resolve_config({"modelPolicies": [
+            resolve_config({"retainTail": True, "modelPolicies": [
                 {"provider": "p", "model": "m", "retainRatio": 0.9},
             ]})
 
@@ -786,12 +818,12 @@ class ResolveTargetPolicyTest(unittest.TestCase):
         self.assertIsNone(policy["retainRatio"])
         self.assertEqual(policy["retainTokens"], 120)
 
-    def test_override_compaction_retries(self):
-        c = resolve_config({"modelPolicies": [
-            {"provider": "p", "model": "m", "compactionRetries": 3},
-        ]})
-        policy = resolve_target_policy(c, {"provider": "p", "model": "m"})
-        self.assertEqual(policy["compactionRetries"], 3)
+    def test_override_compaction_retries_rejected(self):
+        with self.assertRaises(ValueError) as cm:
+            resolve_config({"modelPolicies": [
+                {"provider": "p", "model": "m", "compactionRetries": 3},
+            ]})
+        self.assertIn("unknown key", str(cm.exception))
 
     def test_override_max_overflow_retries(self):
         c = resolve_config({"modelPolicies": [
@@ -815,7 +847,8 @@ class ResolveTargetPolicyTest(unittest.TestCase):
 
     def test_spec_from_merged_policy(self):
         """resolve_target_policy 的输出可直接喂给 resolve_spec。"""
-        c = resolve_config({"headroomTokens": 0, "maxTokens": 1000, "modelPolicies": [
+        c = resolve_config({"headroomTokens": 0, "maxTokens": 1000, "retainTail": True,
+                            "modelPolicies": [
             {"provider": "small", "model": "s", "thresholdRatio": 0.5, "retainTokens": 120},
         ]})
         policy = resolve_target_policy(c, {"provider": "small", "model": "s"})
@@ -831,7 +864,7 @@ class EngineModelPoliciesTest(unittest.TestCase):
         """全局 thresholdRatio=0.8 不触发，但 per-model 0.5 触发。"""
         session = Session("mp1")
         ctx = Context(name="root")
-        adapter = _SummaryAdapter(context_window=500)
+        adapter = _SummaryAdapter(context_window=128_000)
         # _seed_history 写入 request/header (fake/fake-model) + 多回合日志
         _seed_history(session, n=20)
         # 覆写 adapter 的 provider/model 以匹配我们的 per-model policy
@@ -839,11 +872,12 @@ class EngineModelPoliciesTest(unittest.TestCase):
         adapter.model = "s"
         agent = _agent(session, adapter, ctx)
         engine = CompactionEngine(ctx, {
-            "thresholdRatio": 0.8,  # 0.8 * 500 = 400，不触发
+            "thresholdRatio": 0.8,
             "headroomTokens": 0,
-            "maxTokens": 1000,
+            "maxTokens": 8192,
+            "minSummaryTokens": 16,
             "modelPolicies": [
-                {"provider": "small", "model": "s", "thresholdRatio": 0.5},  # 0.5 * 500 = 250，触发
+                {"provider": "small", "model": "s", "thresholdRatio": 0.002},
             ],
         })
         # 需要 request/header 的 provider/model 与 adapter 一致
@@ -877,7 +911,7 @@ class EngineModelPoliciesTest(unittest.TestCase):
         """per-model retainTokens 控制保留区间。"""
         session = Session("mp3")
         ctx = Context(name="root")
-        adapter = _SummaryAdapter(context_window=500)
+        adapter = _SummaryAdapter(context_window=128_000)
         _seed_history(session, n=15)
         adapter.provider = "p"
         adapter.model = "m"
@@ -885,10 +919,12 @@ class EngineModelPoliciesTest(unittest.TestCase):
         engine = CompactionEngine(ctx, {
             "thresholdRatio": 0.8,
             "headroomTokens": 0,
-            "maxTokens": 1000,
+            "maxTokens": 8192,
+            "minSummaryTokens": 16,
+            "retainTail": True,
             "modelPolicies": [
                 {"provider": "p", "model": "m",
-                 "thresholdRatio": 0.5, "retainTokens": 50},
+                 "thresholdRatio": 0.002, "retainTokens": 50},
             ],
         })
         session.append("request/header",
