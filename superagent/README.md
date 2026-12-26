@@ -12,7 +12,8 @@
 |------|------|
 | `superagent/core/` | 领域模型与 Engine |
 | `superagent/app/` | 持久化与调度 |
-| `superagent/sources/` | Source 注册与测试用 FakeSource |
+| `superagent/sources/` | Source 注册、GitHub/Feishu kind、读/触发/pull 纯逻辑、准入与 poll 助手 |
+| `superagent/infra/` | `text` / `health` / `commands` 端口（旁路 `src/infra` 子集） |
 | `superagent/executor/` | FakeExecutor、LaunchDeliveryExecutor、ScriptedExecutor |
 | `superagent/infra/` | 最小 Policy |
 
@@ -23,6 +24,7 @@
 | C1 域行为：`core-engine.spec.ts` + `stage.spec.ts` 对齐（`tests/superagent/`） | Cordis 插件、管理面板 `client/` |
 | C2：`Runtime` + SQLite Store、Effects 提交后队列、Outbox `reply` effect | GitHub、飞书等真 Source API |
 | C3：七条 flow 场景测、`ScriptedExecutor`、Fake Source 出站记录 | `DshExecutor` / 真实 DSH Session |
+| B20–B22：`MasterAssessor`（含 batch/裁剪/cursor 测）、`github_kind`/`feishu_kind`、`github_pull`、GitHub/Feishu 读触发、`SourceRegistry`（**181** tests，`8c32a9d` 行为子集） | Cordis、`client/`、`pollRound` 环、真 CLI、`DshExecutor` |
 | `LaunchDeliveryExecutor`（launch/delivery 入队） | tools/http/views 管理面 |
 
 ## 测试与演示
