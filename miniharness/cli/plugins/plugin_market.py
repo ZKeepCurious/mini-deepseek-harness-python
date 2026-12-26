@@ -7,7 +7,7 @@
 def apply(ctx, **config):
     stored = dict(config)
 
-    def mount(scope):
+    def mount(scope, _config=None):
         scope.effect(lambda: _install(scope, stored), "plugin-market services")
 
     ctx.inject(["configEditor"], mount)

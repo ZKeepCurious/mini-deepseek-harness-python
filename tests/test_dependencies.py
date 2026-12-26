@@ -114,6 +114,9 @@ LAYER_UNITS = [
     ("workspace", 2),
     ("settings", 2),
     ("context", 2),
+    ("migration", 3),
+    ("invocation_context", 3),
+    ("peer_context", 3),
     ("cli", 3),
     ("protocol", 3),
     ("seams", 3),
@@ -422,9 +425,24 @@ class ImportDirectionTest(unittest.TestCase):
                     # §5 显式例外（单方向）：GitHub webhook 验签读 credentials 管理文件
                     # / env 回退（同 settings-controller 读凭据面）；seams 不得反向 import web
                     continue
+                if src_unit == "web" and dst_unit in (
+                        "invocation_context", "peer_context"):
+                    # §5 显式例外（单方向）：gateway 流/unary 的 ContextVar 面；不得反向 import web
+                    continue
                 if src_unit == "web" and dst_unit in ("office_to_pdf", "remote_access"):
                     # §5 显式例外（单方向）：WebApi 默认 profile 装配 document/office-to-pdf
                     # 与 api/remote-access（同 cli→workspace_files 先例）；两域不得反向 import web
+                    continue
+                if src_unit == "schedule" and dst_unit == "workspace":
+                    # §5 显式例外（单方向）：到期投递解析工作区路径/归属（上游 schedule→workspace）；
+                    # workspace 不得反向 import schedule
+                    continue
+                if src_unit == "schedule" and dst_unit == "subagent":
+                    # §5 显式例外（单方向）：子代理会话拒绝与 target 写入门控
+                    continue
+                if src_unit == "schedule" and dst_unit in (
+                        "session_store", "agents", "core.agent_loop"):
+                    # §5 显式例外（单方向）：runtime 唤醒 agent / 会话创建
                     continue
                 if src_unit == "llm" and dst_unit == "identity":
                     # §5 显式例外（单方向）：llm-deepseek 请求头
@@ -518,7 +536,16 @@ class ImportDirectionTest(unittest.TestCase):
     def test_no_dead_top_level_modules(self):
         """步骤 1 兼容 shim 已全部删除：顶层只留包目录与教学文件。"""
         top = sorted(p.name for p in PACKAGE_ROOT.iterdir() if p.is_file() and p.suffix == ".py")
-        self.assertEqual(top, ["__init__.py", "demo.py", "example_plugins.py"])
+        self.assertEqual(
+            top,
+            [
+                "__init__.py",
+                "demo.py",
+                "example_plugins.py",
+                "invocation_context.py",
+                "peer_context.py",
+            ],
+        )
 
 
 # §6 白名单 + FakeLlmAdapter（步骤 3 收敛结果，28 项）
