@@ -1,6 +1,6 @@
 # 语义与模块参照
 
-<p class="lead">生命周期七篇讲「按时间发生什么」；本篇按「类型、Engine 五段、持久化、Executor、Sources、写者边界」组织，供对照源码与写测试时检索。锚定 commit <code>6337fc8</code>。方法全集与 14+6 工具细节仍以 [proto-007](../proto-007-architecture.md) 英文块为准，此处给出走读常用表。</p>
+<p class="lead">生命周期七篇讲“按时间发生什么”；本篇按“类型、Engine 五段、持久化、Executor、Sources、写者边界”组织，供对照源码与写测试时检索。锚定 commit <code>6337fc8</code>。方法全集与 14+6 工具细节仍以 [proto-007](../proto-007-architecture.md) 英文块为准，此处给出走读常用表。</p>
 
 <a id="sec-model"></a>
 

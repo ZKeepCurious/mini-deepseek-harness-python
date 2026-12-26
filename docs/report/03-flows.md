@@ -45,12 +45,12 @@ sequenceDiagram
   A->>A: status: idle
 ```
 
-<p class="mermaid-note">完整时序见 docs/agent-lifecycle.md（同款 Mermaid sequenceDiagram）；`turn/start` 在认领输入前就打开，因此"被拒绝的尝试"也会留下持久化记录。</p>
+<p class="mermaid-note">完整时序见 docs/agent-lifecycle.md（同款 Mermaid sequenceDiagram）；`turn/start` 在认领输入前就打开，因此“被拒绝的尝试”也会留下持久化记录。</p>
 
 > **mini 对照**：`miniharness/core/agent_loop/agent.py` —— turn/step 编号从 1 起、`turn/start` 先写入磁盘、pre-step 拦截、`{kind:'blocked'}` 拒绝语义均一致（`core/agent_loop/agent.py` 与 `invariant.py`）。
 
-!!! example "示例走查（一次被拒绝的 turn）"
-    用户 `followup("删除 /etc")` → driver 认领输入 → `turn/start` 先写入磁盘 → `agent/pre-step` 上的守卫插件不调用 `next()`，直接返回 `reject` → driver 不产生任何 step，直接 `turn/end`（零 step 关闭）。日志里留下了 `turn/start + turn/end` 两条记录——"被拒绝的尝试"也是事实，必须可审计。
+!!! example “示例走查（一次被拒绝的 turn）”
+    用户 `followup("删除 /etc")` → driver 认领输入 → `turn/start` 先写入磁盘 → `agent/pre-step` 上的守卫插件不调用 `next()`，直接返回 `reject` → driver 不产生任何 step，直接 `turn/end`（零 step 关闭）。日志里留下了 `turn/start + turn/end` 两条记录——“被拒绝的尝试”也是事实，必须可审计。
 
 ### 5.2 工具执行管线（可扩展 waterfall + 单调守卫）
 
@@ -92,7 +92,7 @@ flowchart TD
   TR --> PR
 ```
 
-!!! example "示例走查（一次 bash 调用）"
+!!! example “示例走查（一次 bash 调用）”
     模型流式返回 `tool-call(bash)` → 先写 `tool/call` 事件，UI 挂起卡片 → `pre-execute` 权限插件返回 allow → 单调守卫（工具在 `ToolDefinition` 声明 `timeoutMs` 才由 `tools/execute` wrapper 设限，内置 `bash/read/write/edit` 不声明、无注册表级默认超时）→ 工具体执行 → `post-execute` 接受结果 → 注册表规范化（异常统一 `isError`）→ `tools/result` 通知冻结结果 → 落 `tool/result`，UI 渲染完成卡片。全程参数只物化一次并深度冻结，任何一步抛错都不会让回合中断。
 
 - 参数在策略前一次性**无损 JSON 物化并冻结**；结果 `value` 是执行局部的，持久层只存 `content`/`error`/`meta`。
@@ -108,7 +108,7 @@ dsh 把持久化做成事件日志的订阅者，异步成批写入。四个要�
 
 - **扩展口**：`ctx.sessionPersistence` 抽象（locate / create / append / 逻辑 load/inspect / 物理后缀读）。上游 release 基线（`dsh-v0.2.2-alpha.2`）的持久化后端只有 **JSONL**（每会话一个文件，zstd 拼接帧容器一行一事件，generation 版本化文件名 `session.v4.jsonl[.zstd]`）；SQLite 在上游只用于 session-query 检索域（FTS）。
 - **flush 检查点**：`session/event` 是同步通知，持久化插件先复制事件再异步成批写入；`session/flush` 是等待的并行栅栏，用于认领下一个普通 turn 前的排序与错误观察点。
-- **格式演进：released 版本相邻迁移**：`session-format-catalog` 挂接 v0→v1→v2→v3→v4 迁移链——读路径 `decodeRecoverableArtifact → migrate → encodeCurrent`，把旧 generation 迁移发布为后继 `session.v4.jsonl`（不可变源文件保留）；仅未发布/未知版本双向 fail loud（"升级 harness"）。未知事件类型除非带 `ignorable: true` 标记否则拒绝加载（防止静默丢事件改变后续解读；alpha.2 起支持 `ignorable` 豁免——写方显式标 `ignorable` 的纯信息记录可放行）。
+- **格式演进：released 版本相邻迁移**：`session-format-catalog` 挂接 v0→v1→v2→v3→v4 迁移链——读路径 `decodeRecoverableArtifact → migrate → encodeCurrent`，把旧 generation 迁移发布为后继 `session.v4.jsonl`（不可变源文件保留）；仅未发布/未知版本双向 fail loud（“升级 harness”）。未知事件类型除非带 `ignorable: true` 标记否则拒绝加载（防止静默丢事件改变后续解读；alpha.2 起支持 `ignorable` 豁免——写方显式标 `ignorable` 的纯信息记录可放行）。
 - **崩溃恢复**：关闭孤儿 turn（合成 `interrupted`），只作用于冷会话；活会话 `load` 等待权威内存快照持久化。
 
 <p class="fig-cap">图 13：会话持久化——JSONL 后端、flush 栅栏与崩溃恢复</p>
@@ -131,7 +131,7 @@ flowchart LR
   LOAD -.冷会话重载.-> INT
 ```
 
-!!! example "示例走查（进程崩溃）"
+!!! example “示例走查（进程崩溃）”
     `turn/start` 已写入但 `turn/end` 未及写入时进程被杀 → 重启后 JSONL 后端的 `load()` 发现括号不平衡 → 不截断日志，而是追加合成 `turn/end { reason: {kind:'interrupted'} }` → 会话回到可继续状态。若日志里混入未知事件类型，则整体拒绝加载——宁可不打开，也不能静默丢事件改变后续解读。
 
 ### 5.4 LLM 流式适配扩展口
@@ -164,7 +164,7 @@ sequenceDiagram
   D->>S: assistant/message [durable]
 ```
 
-!!! example "示例走查（一次带思考的流式回合）"
+!!! example “示例走查（一次带思考的流式回合）”
     driver 每次请求都经 thunk 重读 `ctx.settings` 与 `ctx.credentials`（配置只存 `apiKeyEnv` 引用，绝无明文）→ 适配器 `fetch` 官方 SSE 端点 → 逐块翻译成统一 `StreamChunk`：`block-start` → `reasoning-delta`* → `text-delta`* → `tool-call-delta` → `block-end`（携带完整块）→ `usage` → `finish`。delta 增量在 attempt 的压缩流内累积，随最终 `assistant/message` 一次性内嵌写入磁盘（失败 attempt 写 `assistant/attempt`）。键过期与余额不足两条错误路径统一收口为 `LlmFailure`，上下文溢出编码 `CONTEXT_WINDOW_EXCEEDED`。
 
 ### 5.5 启动与组合（profile / bundle / patch 层）

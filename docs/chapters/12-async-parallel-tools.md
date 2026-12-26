@@ -8,13 +8,13 @@
 
 ## 12.1 这一章要做什么
 
-前 11 章里，工具是**串行**执行的：模型一次产出多个 tool-call，mini 逐个 `_run_tool`。上游不是——`dsh-agent-loop` 的 `executeToolCalls` 是真正的调度器：可以并发、有上限、可以取消、按模型序提交。差别很直观：一个"读三个文件"的回合，上游三个工具同时在跑，mini 逐个跑。
+前 11 章里，工具是**串行**执行的：模型一次产出多个 tool-call，mini 逐个 `_run_tool`。上游不是——`dsh-agent-loop` 的 `executeToolCalls` 是真正的调度器：可以并发、有上限、可以取消、按模型序提交。差别很直观：一个“读三个文件”的回合，上游三个工具同时在跑，mini 逐个跑。
 
 本章做三件事：
 
 1. **事件总线 asyncio 化**：`aemit` / `awaterfall` / `aparallel`，同一语义的异步版本（监听器可以是 async 函数，也可以是同步函数）；
 2. **并行调度器**：`schedule_tool_calls`——exclusive 屏障 + 有界滚动池 + 模型序提交 + abort 排干与合成错误，逐条同上游 `tool-calls.ts`；
-3. **分类器**：`is_concurrency_safe` 从 bool 升级为"可调用（按参数判定）"，`execution_mode` 只有精确 `True` 才 parallel，其余 fail 到 exclusive。
+3. **分类器**：`is_concurrency_safe` 从 bool 升级为“可调用（按参数判定）”，`execution_mode` 只有精确 `True` 才 parallel，其余 fail 到 exclusive。
 
 ## 12.2 概念：上游怎么调度的
 
@@ -46,7 +46,7 @@ executionMode(exec: ToolExecutionInput): ToolExecutionMode {
 
 （关键在 `try/catch`，位于 `index.ts`：分类器抛错同样 fail 到 exclusive。）
 
-- `isConcurrencySafe` 是**函数**（按参数判定，比如"读模式可并行、写模式必须独占"）；
+- `isConcurrencySafe` 是**函数**（按参数判定，比如“读模式可并行、写模式必须独占”）；
 - 未声明 / `false` / **抛错** / **返回非布尔** → `exclusive`（fail 到独占，绝不冒险并行）；
 - 分类器不进模型 schema（`execution-mode.spec.ts`：模型看到的定义里没有 `isConcurrencySafe`）。
 
@@ -73,7 +73,7 @@ async def _maybe_await(value):
  return value
 ```
 
-注意是**循环**而不是单次 `await`：中间件 `return nxt(p)` 会直接返回下一层的 coroutine（不展开），同步中间件包 async 中间件时可能叠两层。单层解包会在"async 中间件 return nxt"时拿到未 await 的 coroutine 泄漏出去（第 12 章测试 `test_async_middleware_can_await_before_delegating` 固定的就是它）。
+注意是**循环**而不是单次 `await`：中间件 `return nxt(p)` 会直接返回下一层的 coroutine（不展开），同步中间件包 async 中间件时可能叠两层。单层解包会在“async 中间件 return nxt”时拿到未 await 的 coroutine 泄漏出去（第 12 章测试 `test_async_middleware_can_await_before_delegating` 固定的就是它）。
 
 ```python
 async def awaterfall(self, event, payload=None, *, this_arg=None):
@@ -90,7 +90,7 @@ async def awaterfall(self, event, payload=None, *, this_arg=None):
  return await step(payload)
 ```
 
-`this_arg` 是派发目标，可以是一个**载波**（scope carrier）——第 14 章的身份路由对象，携带一个 scope 键，把事件只送给该键及其祖先上的监听器。传载波时走根扁平 hook 表 + 载波过滤：全局监听器无条件收到；**打标监听器**（注册时带了载波的监听器）按"载波键或键的祖先"接纳（admit，`_ScopeCarrier.admit` 的判定）。传 `None` 时回退祖先链 `_listeners_for`。完整路由模型见第 14 章（`scope.py` 的 `_hooks_for`、`1466-1487` 的 `awaterfall`）。
+`this_arg` 是派发目标，可以是一个**载波**（scope carrier）——第 14 章的身份路由对象，携带一个 scope 键，把事件只送给该键及其祖先上的监听器。传载波时走根扁平 hook 表 + 载波过滤：全局监听器无条件收到；**打标监听器**（注册时带了载波的监听器）按“载波键或键的祖先”接纳（admit，`_ScopeCarrier.admit` 的判定）。传 `None` 时回退祖先链 `_listeners_for`。完整路由模型见第 14 章（`scope.py` 的 `_hooks_for`、`1466-1487` 的 `awaterfall`）。
 
 短路语义与同步 `waterfall` 完全一致：不调 `next` 就停在当前中间件。`aparallel` 用 `asyncio.gather` 真并发，结果按注册序。
 
@@ -129,9 +129,9 @@ bool 兼容保留（旧写法 `is_concurrency_safe=True` 仍工作）；callable
 - `pipeline_body`（同步）/ `pipeline_async_body`（异步）：execute + post-execute + 规范化；
 - `run_pipeline` / `run_pipeline_async` = 物化 → policy → body。
 
-拆段的理由就是"pre 有序、body 重叠"：调度器按模型序 `await pipeline_policy_async`，通过后才并发 `await` body（`asyncio.create_task(pipeline_async_body(...))`）。
+拆段的理由就是“pre 有序、body 重叠”：调度器按模型序 `await pipeline_policy_async`，通过后才并发 `await` body（`asyncio.create_task(pipeline_async_body(...))`）。
 
-`pipeline_async_body` 的超时语义与上游"已启动的 promise 必须排干到静止"一致：
+`pipeline_async_body` 的超时语义与上游“已启动的 promise 必须排干到静止”一致：
 
 ```python
 if tool.timeout_ms:
@@ -206,8 +206,8 @@ LLM 流式已原生异步（httpx 传输）：`adapter.stream` 是真 async 迭�
 
 ## 12.8 检查点练习
 
-1. 说出 `execution_mode` 为什么"只有精确 True 才并行"（失败方向必须是独占）；
-2. 解释"pre-execute 有序、body 重叠"与 `pipeline_policy_async` / `pipeline_async_body` 拆段的关系；
+1. 说出 `execution_mode` 为什么“只有精确 True 才并行”（失败方向必须是独占）；
+2. 解释“pre-execute 有序、body 重叠”与 `pipeline_policy_async` / `pipeline_async_body` 拆段的关系；
 3. 用 `max_parallel=2` 跑 4 个并行工具，观察 `fill_pool` 的补池节奏；
 4. 构造一次中途取消：哪些结果真实、哪些合成，顺序如何；
 5. 说出 mini 相对上游的简化：schemastery 引擎已在 mini 移植（`core/schema.py`，17 类 resolver 加 builder、序列化/i18n/simplify，见第 15 章；载体差异是 callback 不做字符串求值，只收 callable）；重试等待以多信号竞速 `asyncio.Event` 近似上游 `AbortSignal.any`；`asyncio.subprocess` 尚未接入工具执行。

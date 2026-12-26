@@ -9,7 +9,7 @@
 
 ## 3.1 这一章要做什么
 
-工具是 agent 与世界的接口，执行管线则是这个接口上的全部把关。常规的 agent 框架里，"调用工具"往往就是一行 `tool(args)`：没有参数校验、没有权限检查、超时靠进程级兜底、出错直接抛异常打断回合。dsh 的 `packages/core/tools` 把这一行扩成了一条八段管线，每一段解决一个常规做法留下的问题：
+工具是 agent 与世界的接口，执行管线则是这个接口上的全部把关。常规的 agent 框架里，“调用工具”往往就是一行 `tool(args)`：没有参数校验、没有权限检查、超时靠进程级兜底、出错直接抛异常打断回合。dsh 的 `packages/core/tools` 把这一行扩成了一条八段管线，每一段解决一个常规做法留下的问题：
 
 1. 参数物化冻结——策略和工具体必须看同一个不可变参数
 2. schema 校验——坏参数在进工具前就被拦下
@@ -59,7 +59,7 @@ def validate_schema(value, schema):
  return errors
 ```
 
-只实现 `type` / `properties` / `required` / `items` / `enum` 这个子集。为什么不做一个完整的 JSON Schema 实现？因为工具的 `parameters` 声明用到的就是这些，完整实现（引用、条件校验、格式断言）在工具场景里几乎用不到，复杂度却高一个量级。真实 dsh 的做法更重：先做"16 层容器精确推断"，推断不出再回退 `JsonValue`。我们取子集，够用且诚实——简化声明见 00 章。
+只实现 `type` / `properties` / `required` / `items` / `enum` 这个子集。为什么不做一个完整的 JSON Schema 实现？因为工具的 `parameters` 声明用到的就是这些，完整实现（引用、条件校验、格式断言）在工具场景里几乎用不到，复杂度却高一个量级。真实 dsh 的做法更重：先做“16 层容器精确推断”，推断不出再回退 `JsonValue`。我们取子集，够用且诚实——简化声明见 00 章。
 
 一个容易漏的兼容点：参数此刻已经被 `deep_freeze` 冻结成了 `MappingProxyType` / `tuple`，校验器遍历时不能依赖 `isinstance(x, dict)` 判断结构——`MappingProxyType` 不是 `dict` 的子类。实现里对这两类都要认。
 
@@ -92,13 +92,13 @@ class ToolResult:
  meta: dict = field(default_factory=dict)
 ```
 
-`frozen=True`：结果不可变，这就是"冻结的权威结果"——模型的输入永远来自不可变数据。
+`frozen=True`：结果不可变，这就是“冻结的权威结果”——模型的输入永远来自不可变数据。
 
 `Tool` 上有几个字段值得先认识：
 
 - `timeout_ms` 由管线强制，**绝不发给模型**。这一点到第 4 章会看到它落进日志时是过滤掉的——工具配置是宿主机密，不是上下文内容。
 - `is_concurrency_safe = False` 是默认值：不确定安全就按不安全处理（串行屏障），宁可慢不能乱。第 12 章的并行化就靠这个标记调度。
-- `present_call` / `present_result` 是给 UI 的"挂起卡片"回调，纯函数，不影响管线语义。常规框架把 UI 逻辑塞进工具内部，dsh 把它抽出来挂在工具声明上。
+- `present_call` / `present_result` 是给 UI 的“挂起卡片”回调，纯函数，不影响管线语义。常规框架把 UI 逻辑塞进工具内部，dsh 把它抽出来挂在工具声明上。
 
 ### 3. 作用域化注册表
 
@@ -137,11 +137,11 @@ class ToolRegistry:
  return allowed
 ```
 
-常规工具注册表是一个全局 `name → 工具` 字典，所有 agent 共享。dsh 的问题是"per-agent 工具隔离"：一个 agent 应该只能看到它被允许的工具。`resolve` 的三段式查找（自身 → 祖先作用域链 → 全局层）就是第 2 章作用域链的直接应用。
+常规工具注册表是一个全局 `name → 工具` 字典，所有 agent 共享。dsh 的问题是“per-agent 工具隔离”：一个 agent 应该只能看到它被允许的工具。`resolve` 的三段式查找（自身 → 祖先作用域链 → 全局层）就是第 2 章作用域链的直接应用。
 
-`restrict` 是继承过滤谓词：agent 级策略用"白名单 + deny 黑名单"裁剪继承来的工具，而不用逐个注册。`deny` 优先于 `allow`——被点名的工具无论如何都不放行。
+`restrict` 是继承过滤谓词：agent 级策略用“白名单 + deny 黑名单”裁剪继承来的工具，而不用逐个注册。`deny` 优先于 `allow`——被点名的工具无论如何都不放行。
 
-重复注册直接抛错（fail loud），与第 2 章 `provide` 的行为一致。静默覆盖会让"我注册的工具为什么变成了别人的实现"成为谜。
+重复注册直接抛错（fail loud），与第 2 章 `provide` 的行为一致。静默覆盖会让“我注册的工具为什么变成了别人的实现”成为谜。
 
 ### 4. 执行管线（核心）
 
@@ -214,15 +214,15 @@ def run_pipeline(ctx, tool, args, exec_=None):
 
 逐段说明：
 
-**步骤 3-4 是第 2 章 waterfall 的实际应用**：策略插件不调 `next` 即 deny。`ask` 分支是"需要人类批准"的场景：一次性询问，缺席（没人回答）按拒绝处理——审批不能默认放行。第 4 章 Agent Loop 会把 `tool/call`、`tool/result` 事件挂在步骤 1 和 8 前后，形成"先记录、后执行"的审计链。
+**步骤 3-4 是第 2 章 waterfall 的实际应用**：策略插件不调 `next` 即 deny。`ask` 分支是“需要人类批准”的场景：一次性询问，缺席（没人回答）按拒绝处理——审批不能默认放行。第 4 章 Agent Loop 会把 `tool/call`、`tool/result` 事件挂在步骤 1 和 8 前后，形成“先记录、后执行”的审计链。
 
 **超时**：用线程 + `join(timeout)` 强制。超时后设置 `exec_.signal`——这是给工具体的协作取消信号，愿意配合的工具可以借此尽快收尾。为什么不直接在工具内部做超时？因为超时是宿主策略，不该让每个工具作者各自实现一遍。真实 dsh 挂在 `tools/execute` 的 around-dispatch 上，语义相同。
 
-**规范化**：三种"出错形态"（抛异常、返回 `isError` dict、返回不可序列化的值）全部收敛为 `ToolResult(is_error=True)`。这是"回合不中断"承诺的落实：模型收到的是结构化错误消息，而不是一个崩溃的回合。常规做法里异常向上抛，一次工具崩溃整个会话就没了。
+**规范化**：三种“出错形态”（抛异常、返回 `isError` dict、返回不可序列化的值）全部收敛为 `ToolResult(is_error=True)`。这是“回合不中断”承诺的落实：模型收到的是结构化错误消息，而不是一个崩溃的回合。常规做法里异常向上抛，一次工具崩溃整个会话就没了。
 
 ### 延伸：程序化工具调用（PTC）——`run_code` 子派发
 
-八段管线讲的是"宿主替模型调工具"。PTC（programmatic tool calls，程序化工具调用）换了一个递送方式：**模型不逐条决定工具调用，而是写一段程序，在程序内通过宿主机提供的异步绑定 `await tools.<name>(args)` 组合多步调用**（上游定义出处：`deepseek-harness/.agents/notes/archived/architecture/2026-08-25-rename-code-mode-to-ptc.md`，旧称 "Code Mode"）。对应真实源码 `packages/core/tools/src/ptc.ts`；mini 实现 = `miniharness/ptc/run_code.py`（模型侧工具）+ `miniharness/ptc_runtime/`（执行 seam，见第 6 章 §6.11）。
+八段管线讲的是“宿主替模型调工具”。PTC（programmatic tool calls，程序化工具调用）换了一个递送方式：**模型不逐条决定工具调用，而是写一段程序，在程序内通过宿主机提供的异步绑定 `await tools.<name>(args)` 组合多步调用**（上游定义出处：`deepseek-harness/.agents/notes/archived/architecture/2026-08-25-rename-code-mode-to-ptc.md`，旧称 “Code Mode”）。对应真实源码 `packages/core/tools/src/ptc.ts`；mini 实现 = `miniharness/ptc/run_code.py`（模型侧工具）+ `miniharness/ptc_runtime/`（执行 seam，见第 6 章 §6.11）。
 
 ```python
 # run_code 的调用身份字段（core/tools.py ToolExec 与 loop/tool_calls.py 共用）
@@ -238,7 +238,7 @@ exec_.root_call_id # 顶层 run_code 调用
 3. 子派发走的就是本章八段管线（物化/冻结 → pre-execute → execute → post-execute → 规范化），结算后落 `tool/ptc-dispatch`（payload 追加 `isError` / `content`）。所以**子派发天然继承审批与沙箱语义**——程序写多步工具调用，也绕不开每一步的宿主把关。
 4. 程序结束 → 外层 `tool/result` 只收录**精心挑选过的结果**（logs + 可选 result + sandbox），中间几十次子派发细节留在 `tool/ptc-dispatch*` 事件里供审计，不全部灌回模型历史。
 
-用前面的话说：`tool/ptc-dispatch*` 是 log-only 审计事件（读侧词汇，不投影），模型只见外层结果——这就是第 1 章"模型可见 ⟺ 已记录"在嵌套场景下的落点。载体差异：上游用 registry 分阶段调度接口（prepare/dispatch/finalize/finish）+ 并发池，mini 经 `run_pipeline` 顺序执行（事件序与 payload 形状对齐，并发上限已登记）。
+用前面的话说：`tool/ptc-dispatch*` 是 log-only 审计事件（读侧词汇，不投影），模型只见外层结果——这就是第 1 章“模型可见 ⟺ 已记录”在嵌套场景下的落点。载体差异：上游用 registry 分阶段调度接口（prepare/dispatch/finalize/finish）+ 并发池，mini 经 `run_pipeline` 顺序执行（事件序与 payload 形状对齐，并发上限已登记）。
 
 ## 3.4 验收：硬性规定 + 测试
 
@@ -258,7 +258,7 @@ python -m unittest tests.test_tools -v
 
 1. **并行屏障**：实现一个简化版 `is_concurrency_safe` 调度——安全工具并行（async 执行体并发 await），非安全工具串行。给注册表加一个 `concurrency_batches`，并写测试。（第 12 章有完整版含 `execution_mode` 分类器，建议先自做再对照。）
 2. **重试 wrapper**：写一个挂在 `tools/execute` waterfall 上的监听器，对第一次失败自动重试一次（around-dispatch 语义：`nxt` 包住真实执行）。断言最终结果。
-3. **限制工具集**：用 `restrict` 给一个作用域做"只允许 bash + read_file"的白名单，写测试断言白名单外工具被过滤。
+3. **限制工具集**：用 `restrict` 给一个作用域做“只允许 bash + read_file”的白名单，写测试断言白名单外工具被过滤。
 
 ## 3.6 回到 dsh：真实源码对照
 
@@ -268,7 +268,7 @@ python -m unittest tests.test_tools -v
 - 注册表外层规范化的真实位置（snapshot 异常 → isError）
 - `finalizeContent`：最后一个内容只读硬性规定——`Tool.finalize_content` 钩子于结算时收口模型可见内容（`core/tools.py` `finalize_tool_result`），成功与错误结果都执行；job_output/job_kill 用它按 `outputLimitBytes` 做可见输出二次封顶（见第 12 章 jobs，`jobs/tools.py` `finalize_job_task_content`）
 
-一个语义差异需要明说：上游 `tools/post-execute` 是"无损物化前的 content 替换钩子"——返回 `undefined` 即保留原内容，返回其他值替换 content。mini 在保留上游 `PostToolDecision` 决策词汇（`{kind:'accept'|'block', feedback?, additionalContexts?}`，`core/tools.py` 读取 `kind`）的同时，把阻塞语义做成 accept/block 门（拒绝时返回 `{kind: "block", feedback}`；block 的 `feedback` 是 `ContentBlock[]` 文本块；`guard/` 的重复调用提醒经决策的 `additionalContexts` 注入下游消息）。方向不同，但落点相同：模型最终只能看到规范化的结果。
+一个语义差异需要明说：上游 `tools/post-execute` 是“无损物化前的 content 替换钩子”——返回 `undefined` 即保留原内容，返回其他值替换 content。mini 在保留上游 `PostToolDecision` 决策词汇（`{kind:'accept'|'block', feedback?, additionalContexts?}`，`core/tools.py` 读取 `kind`）的同时，把阻塞语义做成 accept/block 门（拒绝时返回 `{kind: "block", feedback}`；block 的 `feedback` 是 `ContentBlock[]` 文本块；`guard/` 的重复调用提醒经决策的 `additionalContexts` 注入下游消息）。方向不同，但落点相同：模型最终只能看到规范化的结果。
 
 ### 本章教学代码与仓库实现的差异
 
@@ -276,12 +276,12 @@ python -m unittest tests.test_tools -v
 
 | 本章教学形态 | 仓库实现 |
 |---|---|
-| 单函数 `run_pipeline` 走完整条管线 | 拆成 `pipeline_policy`（schema 校验 → `tools/pre-execute` → `tools/ask` → `tools/guards`，返回拒绝结果或 `None`）与 `pipeline_body`（execute 超时 + post-execute）两段，外层再套规范化；两段各有 async 变体（`pipeline_policy_async` / `run_pipeline_async`），供第 12 章并行调度器做"pre 有序、body 重叠" |
+| 单函数 `run_pipeline` 走完整条管线 | 拆成 `pipeline_policy`（schema 校验 → `tools/pre-execute` → `tools/ask` → `tools/guards`，返回拒绝结果或 `None`）与 `pipeline_body`（execute 超时 + post-execute）两段，外层再套规范化；两段各有 async 变体（`pipeline_policy_async` / `run_pipeline_async`），供第 12 章并行调度器做“pre 有序、body 重叠” |
 | 异常文本 `f"{type(e).__name__}: {e}"` | 统一 `Error: {e}` 前缀（同上游 `toolErrorResult` 的 `Error:` 文案，不暴露 Python 类型名） |
 | `ToolResult` 只有 `ok`/`content`/`is_error`/`error`/`meta`，`ToolExec` 只有 `signal` | `ToolResult` 另有 `_aborted` / `error_info` / `concludes_turn`（`concludes_turn` 直接决定 loop 是否续步）；`ToolExec` 含 `agent` / `name` / `arguments` / `call_id` / `root_call_id`；`Tool` 含 `render`（canonical 值 → 模型可见 content） |
 
-打开 `packages/core/tools/src/index.ts`：从 `resolve` / `execute` 入口跟到 pre-execute waterfall、`tools/ask`、post-execute 决策与 `projectContent`。mini 对照见上文「教学代码与仓库实现的差异」与 `tests/test_tools.py`。
+打开 `packages/core/tools/src/index.ts`：从 `resolve` / `execute` 入口跟到 pre-execute waterfall、`tools/ask`、post-execute 决策与 `projectContent`。mini 对照见上文“教学代码与仓库实现的差异”与 `tests/test_tools.py`。
 
 ## 3.7 收尾
 
-八段管线看完，记住一条主线：**所有把关都发生在参数和结果两端，中间只有执行**。策略、守卫、超时、规范化——每一段都是"防止意外状态逃出管线"。下一章把这些接到 Agent Loop 上：`tool/call` 先落日志再执行，`tool/result` 回灌给模型，回合因此可审计、可回放。
+八段管线看完，记住一条主线：**所有把关都发生在参数和结果两端，中间只有执行**。策略、守卫、超时、规范化——每一段都是“防止意外状态逃出管线”。下一章把这些接到 Agent Loop 上：`tool/call` 先落日志再执行，`tool/result` 回灌给模型，回合因此可审计、可回放。

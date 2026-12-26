@@ -10,13 +10,13 @@
 
 ## 11.1 上游的边界设计
 
-自我修改在上游不是"agent 任意改配置"。`cordis-host-runner` 的说明文档写明（`cordis-host-runner/README.md`：`process-local dynamic definitions`、`Definitions disappear on restart`；`:58`：`session-scoped and process-local`）：动态定义按会话隔离、只存在进程内存里，重启即清空；历史日志保留工具参数与回执，但不恢复注册表。
+自我修改在上游不是“agent 任意改配置”。`cordis-host-runner` 的说明文档写明（`cordis-host-runner/README.md`：`process-local dynamic definitions`、`Definitions disappear on restart`；`:58`：`session-scoped and process-local`）：动态定义按会话隔离、只存在进程内存里，重启即清空；历史日志保留工具参数与回执，但不恢复注册表。
 
-这是刻意的安全设计：模型可以在这个进程里定义、运行、停止插件（改"运行时"），但不允许改"启动配置"（改"持久状态"需要人工操作文件）。配套还有几层约束：
+这是刻意的安全设计：模型可以在这个进程里定义、运行、停止插件（改“运行时”），但不允许改“启动配置”（改“持久状态”需要人工操作文件）。配套还有几层约束：
 
 1. **工具分两族**：检查族（`inspect_list` / `inspect_query` / `inspect_self`）与修改族（`define` / `run` / `stop` / `undefine`）；
 2. **kind 限定**：`define` 只支持 `kind new`，即铸造（mint，分配一个永不复用的唯一 id）一个新的动态包；
-3. **宿主耦合**：一个动态包分两半。宿主半边（host half）跑在 Node 宿主的 `node:vm` 沙箱里；客户端半边（browser half）跑在浏览器页面、由 Client runner 与审批 UI 加载。客户端半边带审批往返，agent 不能单方面获得它的能力。web 的审批（第 09 章）管的是"模型要运行什么"，这里的宿主管线管的是"模型要定义什么"。
+3. **宿主耦合**：一个动态包分两半。宿主半边（host half）跑在 Node 宿主的 `node:vm` 沙箱里；客户端半边（browser half）跑在浏览器页面、由 Client runner 与审批 UI 加载。客户端半边带审批往返，agent 不能单方面获得它的能力。web 的审批（第 09 章）管的是“模型要运行什么”，这里的宿主管线管的是“模型要定义什么”。
 
 ```mermaid
 stateDiagram-v2
@@ -78,7 +78,7 @@ registry.undefine(pkg_id)
 
 ## 11.5 检查点练习
 
-1. 说出"进程内存 + 不写配置文件"这个边界为什么重要（运行时与持久状态的分离）；
+1. 说出“进程内存 + 不写配置文件”这个边界为什么重要（运行时与持久状态的分离）；
 2. 手写一次完整生命周期，观察各阶段 `inspect_self` 快照的变化；
 3. 构造一个进程级冲突场景，验证 fail loud 且 host 服务不被覆盖；
 4. 说出 mini 相对上游的简化（模型侧入口、审批往返）。

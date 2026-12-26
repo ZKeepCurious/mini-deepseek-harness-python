@@ -12,7 +12,7 @@
 
 前四章的 `Session` 都在内存里，进程一退什么都没了。这一章解决两件事：
 
-1. **持久化**：`SessionPersistence` 扩展口 + 一整套纪律：`flush` 栅栏、fail-closed 加载、`interrupted` 崩溃修复。上游（release 基线 `dsh-v0.2.2-alpha.2`；JSONL 单后端自 `dsh-v0.2.0-rc.2` 起即如此）的持久化后端只有 JSONL 一种（`session-persistence-jsonl`）；本章为演示「扩展口可换实现」，教学 artifact 额外给了一个 SQLite 第二后端（教学扩展，上游没有对应实现——上游的 SQLite 只在 `session-query` 检索域使用）。
+1. **持久化**：`SessionPersistence` 扩展口 + 一整套纪律：`flush` 栅栏、fail-closed 加载、`interrupted` 崩溃修复。上游（release 基线 `dsh-v0.2.2-alpha.2`；JSONL 单后端自 `dsh-v0.2.0-rc.2` 起即如此）的持久化后端只有 JSONL 一种（`session-persistence-jsonl`）；本章为演示“扩展口可换实现”，教学 artifact 额外给了一个 SQLite 第二后端（教学扩展，上游没有对应实现——上游的 SQLite 只在 `session-query` 检索域使用）。
 2. **组合加载**：`boot()` 把配置、补丁、插件串成一次启动：加载配置 → 按 id 打补丁 → 依赖驱动激活 → 断言全部就绪。
 
 本章的验收是端到端的：**在一个回合中途崩溃再重启，日志平衡、可继续对话**。`python -m miniharness.demo` 演示的就是这个。
@@ -39,14 +39,14 @@ flowchart LR
   LOAD --> INT
 ```
 
-常规做法是"每次消息变化立刻写库"——慢，而且写库失败会直接打断对话。dsh 的持久化不直接碰 Session，而是订阅 `session/event` 广播，把事件**复制**进自己的写入队列，异步成批写入磁盘。四条纪律（与真实 dsh 一致）：
+常规做法是“每次消息变化立刻写库”——慢，而且写库失败会直接打断对话。dsh 的持久化不直接碰 Session，而是订阅 `session/event` 广播，把事件**复制**进自己的写入队列，异步成批写入磁盘。四条纪律（与真实 dsh 一致）：
 
-1. **append 先复制事件、异步成批写入**；`flush` 是"等待的栅栏"——认领下一个普通 turn 之前，所有事件必须写入磁盘。
+1. **append 先复制事件、异步成批写入**；`flush` 是“等待的栅栏”——认领下一个普通 turn 之前，所有事件必须写入磁盘。
 2. **格式拒绝，不迁移**：版本落后 = 升级 harness；版本超前 = 用更新的 harness 打开。
 3. **fail-closed（带 ignorable 豁免）**：未知事件类型**除非带 `ignorable: true` 标记否则拒绝加载**（alpha.2 回滚）——不认识的、又未被写方标 `ignorable` 的事件宁可不打开也不能静默丢事件改变解读；被标 `ignorable`（纯信息记录，丢失不影响重建）的放行保留。
 4. **崩溃修正只合成，不截断已提交事实**：回合未闭合（事件都完整，只缺 `turn/end`）时，合成 `turn/end {kind:'interrupted'}` 补平括号，绝不删已写事件。日志尾部若留着写入中途崩掉的半截帧或半行（torn tail），那是**未提交**的字节，读路径把它们截掉，再由 `commit_repair` 追加恢复出的完整事件与 closers。两件事分开：前者补事件，后者丢未提交字节。
 
-为什么是"扩展口"而不是直接写在 Session 里？因为存储策略（文件、数据库、未来可能的对象存储）不该和会话语义耦合。第 6 章会看到同样的思路在沙箱、凭据、子 agent 上重复出现。
+为什么是“扩展口”而不是直接写在 Session 里？因为存储策略（文件、数据库、未来可能的对象存储）不该和会话语义耦合。第 6 章会看到同样的思路在沙箱、凭据、子 agent 上重复出现。
 
 ## 5.3 实现：`persistence.py`
 
@@ -60,7 +60,7 @@ class SessionPersistence:
     def flush(self): raise NotImplementedError
 ```
 
-三个方法就是全部约定。谁实现这个接口，谁就能当后端的"可替换点"。
+三个方法就是全部约定。谁实现这个接口，谁就能当后端的“可替换点”。
 
 ### 2. JSONL 后端
 
@@ -105,7 +105,7 @@ class JsonlPersistence(SessionPersistence):
 实现层的目录布局是**分代**的：每会话目录下是 `session.v4.jsonl[.zstd]`（v4 = 当前代；v0 保留旧名 `session.jsonl`；canonical 名以外的临时/大写/前导零名不是代）。这带来两个读侧做法，都对着上游 `session-persistence-jsonl/src/generation.ts`：
 
 1. **选最高代**（`resolveGenerationInDirectory` 语义）：目录里同时存在多代制品时，读侧选数值最高的 canonical 代；发现对立编码的 canonical 名直接拒绝（编码互斥，绝不静默迁移编码）。
-2. **migrate-on-open**（`ensureJsonlGenerationCurrent` 语义）：选中的代 ≠ 当前代时，先解码 → 走**相邻迁移链**（v0→v1→v2→v3→v4，`released/` 包）→ 编码 → 校验 staged → 原子发布后继 `session.v4.jsonl[.zstd]`；**不可变源文件原样保留**（迁移永不改写历史）。三个失败面各自有名有姓：未来版本（`JsonlGenerationNewerVersionError`——"升级 harness"）、格式边拒绝内容（`JsonlGenerationUnsupportedMigrationError`——源制品不动）、目标冲突（`JsonlGenerationTargetConflictError`——当前代文件名已被别的字节占用）。
+2. **migrate-on-open**（`ensureJsonlGenerationCurrent` 语义）：选中的代 ≠ 当前代时，先解码 → 走**相邻迁移链**（v0→v1→v2→v3→v4，`released/` 包）→ 编码 → 校验 staged → 原子发布后继 `session.v4.jsonl[.zstd]`；**不可变源文件原样保留**（迁移永不改写历史）。三个失败面各自有名有姓：未来版本（`JsonlGenerationNewerVersionError`——“升级 harness”）、格式边拒绝内容（`JsonlGenerationUnsupportedMigrationError`——源制品不动）、目标冲突（`JsonlGenerationTargetConflictError`——当前代文件名已被别的字节占用）。
 
 迁移链是**纯函数整件迁移**（上游 `session-format/src/chain.ts`）：逻辑件 `{header, inheritedEventCount, events}` 与物理解码分离，每条边只做 `fromVersion → fromVersion+1`。两条边的语义核心：
 
@@ -114,7 +114,7 @@ class JsonlPersistence(SessionPersistence):
 
 与上游的载体差异（教学可读性优先）：压缩后缀 `.zstd`（上游 `.zst`）；发布用临时文件 + `os.replace`（单进程写手，上游为 link 独占 + win32 原生助手）。**深度校验层按上游整件移植**：`payload_validation.py` 做 51 类型逐字段 payload 语义，`relationships.py` 做跨事件关系状态机（含 v2 `assistant/attempt` step 门），`validate.py`/`validate_v2.py`/`validate_v3.py`/`validate_v4.py` 做 artifact 编排——迁移链切换成真实校验器：v0→v1 先逐事件过词表/disposition 门、落底再过终态 artifact 双重门，v1→v2 出参直接走 v2 目标校验（内嵌流三事实 cross-check——content/usage/replayState 与发出的 blocks 逐一对照、marker/cut 双向核对、restore＝信封级装载），v2→v3 出参走 v3 全量校验（system head 三保护 + canonical envelope + 投影关系），v3→v4 出参走 v4 全量校验（tool/result 平铺与命名 source kind）。
 
-**会话格式目录收口**（`released/catalog.py` + `released/dispositions.py`，对应上游 `session-format-catalog`）：迁移链要能"读旧头 → 迁旧事件"、"写新头 → 写新事件"，这两个方向的编码协议收敛成**目录三函数**——`read_released_header`（物理头分类：新发版本直读、旧发相邻迁移、未知/错格 fail-closed）、`encode_current_header` / `encode_current_event`（当前发布版本的主写路径）。新事件类型（含 `image/offload`、PTC `tool/ptc-dispatch*`，见第 4 章延伸）登记进目录后，迁移与校验就自动认识它们——这正是 §5.1 说的"格式是演进来的，不是重新发明的"：加类型 = 在目录里登记，而不是改三四个分支。
+**会话格式目录收口**（`released/catalog.py` + `released/dispositions.py`，对应上游 `session-format-catalog`）：迁移链要能“读旧头 → 迁旧事件”、“写新头 → 写新事件”，这两个方向的编码协议收敛成**目录三函数**——`read_released_header`（物理头分类：新发版本直读、旧发相邻迁移、未知/错格 fail-closed）、`encode_current_header` / `encode_current_event`（当前发布版本的主写路径）。新事件类型（含 `image/offload`、PTC `tool/ptc-dispatch*`，见第 4 章延伸）登记进目录后，迁移与校验就自动认识它们——这正是 §5.1 说的“格式是演进来的，不是重新发明的”：加类型 = 在目录里登记，而不是改三四个分支。
 
 ### 3. SQLite 后端（单调 SCHEMA_VERSION）
 
@@ -150,7 +150,7 @@ class SqlitePersistence(SessionPersistence):
 
 `(session_id, seq)` 主键保证同一会话内 seq 单调不重——磁盘上的序号和内存里的序号由数据库直接保证。
 
-版本检查是关键：`SCHEMA_VERSION` 不符就**拒绝加载**（fail loud）。为什么不自动迁移？因为迁移意味着"改写历史"，而改写历史意味着可能丢事实。dsh 的原则是"格式拒绝，不迁移"：版本落后去升级 harness，版本超前用更新的 harness 打开。这是把决策权交给用户而不是代码。
+版本检查是关键：`SCHEMA_VERSION` 不符就**拒绝加载**（fail loud）。为什么不自动迁移？因为迁移意味着“改写历史”，而改写历史意味着可能丢事实。dsh 的原则是“格式拒绝，不迁移”：版本落后去升级 harness，版本超前用更新的 harness 打开。这是把决策权交给用户而不是代码。
 
 ### 4. fail-closed 加载 + 崩溃修复 + 回放
 
@@ -172,9 +172,9 @@ def repair_and_replay(persistence, session_id, session):
     return session
 ```
 
-`load_events_checked` 的 fail-closed 值得展开：磁盘上有一条未知类型的事件，说明它来自更新版本的 harness（或有人手改了文件）。两条路：跳过它继续加载（省事，但解读被悄悄改变：事件序列断了一个环节），或者整体拒绝（严格，但保证解读不变）。**alpha.2 起 dsh 在中间加了 `ignorable` 豁免**：不认识的、但写方显式标了 `ignorable: true` 的事件（纯信息记录、丢失不影响重建）放行保留；其余未知事件照样 fail-closed 拒绝。mini 同款（`persistence.py` `load_events_checked`：「未知事件 `ignorable is True` 放行否则拒绝」，`session.py` `_replay_seed` 校验 `ignorable` 值只允许 true 或缺省）。
+`load_events_checked` 的 fail-closed 值得展开：磁盘上有一条未知类型的事件，说明它来自更新版本的 harness（或有人手改了文件）。两条路：跳过它继续加载（省事，但解读被悄悄改变：事件序列断了一个环节），或者整体拒绝（严格，但保证解读不变）。**alpha.2 起 dsh 在中间加了 `ignorable` 豁免**：不认识的、但写方显式标了 `ignorable: true` 的事件（纯信息记录、丢失不影响重建）放行保留；其余未知事件照样 fail-closed 拒绝。mini 同款（`persistence.py` `load_events_checked`：“未知事件 `ignorable is True` 放行否则拒绝”，`session.py` `_replay_seed` 校验 `ignorable` 值只允许 true 或缺省）。
 
-`repair_and_replay` 就是第 1 章 `repair_interrupted_turn` 的消费方：load → 校验 → 补括号 → 重新 append 进内存 Session。回放 = 重新派生，`derive_messages` 自动重建历史，第 1 章的"回放 = 重新派生"在这里体现。
+`repair_and_replay` 就是第 1 章 `repair_interrupted_turn` 的消费方：load → 校验 → 补括号 → 重新 append 进内存 Session。回放 = 重新派生，`derive_messages` 自动重建历史，第 1 章的“回放 = 重新派生”在这里体现。
 
 ## 5.4 实现：`boot.py`（启动与组合）
 
@@ -201,7 +201,7 @@ def apply_patch(entries, patches):
     return out
 ```
 
-两个操作：`replace` 按 id 整段替换某条配置，`insert` 追加新条目。为什么 replace 用 id 定位而不是"替换同名插件"？因为同一个插件可能被实例化多次（不同 config），id 才是唯一标识。目标 id 不存在时直接抛错——补丁写错了要当场知道，而不是静默无效。
+两个操作：`replace` 按 id 整段替换某条配置，`insert` 追加新条目。为什么 replace 用 id 定位而不是“替换同名插件”？因为同一个插件可能被实例化多次（不同 config），id 才是唯一标识。目标 id 不存在时直接抛错——补丁写错了要当场知道，而不是静默无效。
 
 > 报告《流程》篇 §5.5（`docs/report/03-flows.md`）的关键设计：组合、`--dump-config`、标志派发共用同一个补丁算法（纯函数），三者永不漂移。我们把它写成模块级纯函数，测试直接固定。
 
@@ -239,11 +239,11 @@ def boot(config_path, *patch_paths, env=None):
 
 > 仓库的 `boot()` 先 `root.plugin(Loader, {"baseUrl": …})`，再经 `mount_root_include(root, abspath(config_path))` 挂根 `cordis:include` 条目——该条目读文件、用 `apply_entry_patches` 应用补丁层、把条目挂成 `EntryTree` 里的 live fiber，最后 `_assert_loader_activated` 审计未激活条目（ACTIVE 通过 / FAILED 重抛 / PENDING 点名缺失服务）。`group: true` 的条目成为嵌套子树，`!!js` 在各自条目激活期求值。装载树完整语义见第 08 章 §8.3.1。
 
-插件不再声明 `provides`：服务在 apply 期用 `ctx.provide()` 动态登记（与真实 Cordis 一致）。依赖 `inject` 缺失的插件保持 `PENDING`，boot 结束时 `_assert_entries_activated` 点名缺失的注入服务并明确报错——"插件没生效"绝不会是运行期谜题。
+插件不再声明 `provides`：服务在 apply 期用 `ctx.provide()` 动态登记（与真实 Cordis 一致）。依赖 `inject` 缺失的插件保持 `PENDING`，boot 结束时 `_assert_entries_activated` 点名缺失的注入服务并明确报错——“插件没生效”绝不会是运行期谜题。
 
 `boot()` 的职责链条对应报告里的层叠顺序：`boot(config, *patches)` 的补丁按参数顺序应用——bundle 层 → profile 级 → home 级 → `--patch` overlay，越靠后越优先。
 
-最后一步是**启动断言**：启动结束必须"条目已加载 + 已激活"，否则 fail loud。常规做法是"尽力而为"——加载失败记个 warning 继续跑，结果插件没生效，等运行期才爆。dsh 选择启动时就把话说死。
+最后一步是**启动断言**：启动结束必须“条目已加载 + 已激活”，否则 fail loud。常规做法是“尽力而为”——加载失败记个 warning 继续跑，结果插件没生效，等运行期才爆。dsh 选择启动时就把话说死。
 
 > 载体说明：真实 dsh 用 YAML（cordis.yml）；mini 的 `boot()` 同时支持 `.json` 与 `.yaml/.yml`（pyyaml 硬依赖）。YAML 里的 `!!js` 表达式（上游 `loadOverlayPatches` 语义：tag → `{__jsExpr}` 节点、激活时求值）在 mini 中仅支持 `process.env.<NAME>` 完整匹配、读取时求值，其它表达式 fail loud（上游是 JS eval 全量表达式，mini 不求值 JS —— 简化标注）。补丁语义（id 定位整段替换 / insert / 插值）与 JSON 载体完全一致。组合 dump（`--dump-config` / `--dump-default-config`，见 07 章 CLI）与 `boot()` 共用同一补丁算法。
 
@@ -273,7 +273,7 @@ python -m unittest tests.test_persistence_boot -v
 
 ## 5.7 检查点练习
 
-1. **活会话恢复**：真实 dsh 里"活会话 load 等待权威内存快照持久化"。实现一个 `wait_for_flush(session)`：新事件 append 后 `flush()` 必须立即执行一次（栅栏），写测试验证。
+1. **活会话恢复**：真实 dsh 里“活会话 load 等待权威内存快照持久化”。实现一个 `wait_for_flush(session)`：新事件 append 后 `flush()` 必须立即执行一次（栅栏），写测试验证。
 2. **流记录损坏拒读**：构造带内嵌 `stream` 的 `assistant/message` 事件并写入磁盘，把流里一条 run 记录改成非法形状（如删掉 `type` 字段），断言 `load()` fail-closed 拒读；恢复合法记录后，断言 `expand_assistant_stream` 往返还原。
 3. **多补丁层叠**：写 3 个 patch 文件依次应用，断言最后一层覆盖前面的（对应 profile/home/overlay 层叠）。
 
@@ -283,7 +283,7 @@ python -m unittest tests.test_persistence_boot -v
 
 - JSONL 后端（zstd 帧容器一行一事件、generation 版本化文件名；上游没有 SQLite 持久化后端）
 - `session/flush` 事件的真实语义：等待的并行栅栏
-- `docs/subsystems/persistence.md` 的"格式拒绝，不迁移"原则
+- `docs/subsystems/persistence.md` 的“格式拒绝，不迁移”原则
 
 与上游的细节差异（简化但值得知道）：
 
@@ -304,10 +304,10 @@ python -m unittest tests.test_persistence_boot -v
 - **`turn/end` 的 reason**：对象 `{kind:'interrupted'}`（本章教学代码写作字符串）。
 - **JSONL 载体与上游默认形态一致**：zstd 拼接帧容器 + 一行一事件（V4 事件格式：模型流内嵌 `assistant/message`、tool 角色平铺结果、`developer/message`）+ format.ts 目录布局 `root/--<projectKey(cwd)>--/<encodeSegment(id)>/session.v4.jsonl[.zstd]`；generation 版本化文件名，v0 旧名 `session.jsonl` 保留拒读，编码互斥、遗留布局直接拒绝；帧容器见 `zstd_frames.py` 与 `tests/test_persistence_zstd.py`。
 - **组合装载**：本章 `boot()` 是静态数组形态（`json.load` + 逐条 `root.plugin()` + `_drain`）；仓库是 Loader 活树 + 根 Include 条目（`miniharness/loader/`），经 `mount_root_include` 装载，补丁展开由 `loader.patch.apply_entry_patches` 承担，启动三态审计。完整语义见第 08 章 §8.3.1 与 `docs/architecture.md` §2 的 `loader/` 行。
-- **崩溃演示**：`python -m miniharness.demo` 以"手动构造未闭合回合"（只写 `turn/start` 不写 `turn/end`）模拟崩溃尾部，不是真实 kill 进程。
+- **崩溃演示**：`python -m miniharness.demo` 以“手动构造未闭合回合”（只写 `turn/start` 不写 `turn/end`）模拟崩溃尾部，不是真实 kill 进程。
 
 打开 `packages/session/session-persistence-jsonl` 与 `packages/boot` 启动组合：对照 JSONL 目录布局、generation 迁移链与 `boot()` 激活顺序。mini 走查：[T2 持久化](../guides/traces/persistence-kill-resume.md)；测试 `tests/test_persistence_boot.py`。
 
 ## 5.9 收尾
 
-持久化这章想清楚一件事：**崩溃不是特例，是常态**。所以加载路径上每个决定（版本、未知类型、未闭合 turn）都是"宁可拒绝，不可篡改"。下一章看三个扩展口：沙箱、凭据、子 agent——它们展示 dsh 如何把"能力"本身做成可替换的。
+持久化这章想清楚一件事：**崩溃不是特例，是常态**。所以加载路径上每个决定（版本、未知类型、未闭合 turn）都是“宁可拒绝，不可篡改”。下一章看三个扩展口：沙箱、凭据、子 agent——它们展示 dsh 如何把“能力”本身做成可替换的。

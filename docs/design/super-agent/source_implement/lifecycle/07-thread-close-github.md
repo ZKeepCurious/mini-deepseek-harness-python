@@ -1,6 +1,6 @@
 # 7. Thread 关闭（GitHub PR）
 
-<p class="lead">GitHub Source 在 PR merged/closed 时调用 `Engine.threadClosed`；Tickets 更新 **follows** 与关闭 outcome，在 worker 已 ready 且 **followsDone** 时结束 Ticket。这是「外部线程生命周期」约束「工单何时算完成」的路径。</p>
+<p class="lead">GitHub Source 在 PR merged/closed 时调用 `Engine.threadClosed`；Tickets 更新 **follows** 与关闭 outcome，在 worker 已 ready 且 **followsDone** 时结束 Ticket。这是“外部线程生命周期”约束“工单何时算完成”的路径。</p>
 
 ## 在主线中的位置
 

@@ -86,7 +86,7 @@ flowchart LR
  S --> T
 ```
 
-<p class="mermaid-note">上表是这张图的"完整点名"：约三分之二的包属于接入面（host / client / api / sdk / session / 协作包），但它们全部消费同一核心脊柱。</p>
+<p class="mermaid-note">上表是这张图的“完整点名”：约三分之二的包属于接入面（host / client / api / sdk / session / 协作包），但它们全部消费同一核心脊柱。</p>
 
 ### 3.3 事件体系（扩展点第一决策）
 
@@ -129,7 +129,7 @@ flowchart LR
 
 ### 3.4 外围接入面（Web GUI、远程 RPC、外部协议与数据面）
 
-上面几节聚焦"技术核心"；但仓库约三分之二的包属于接入面，它们全部消费同一核心脊柱，因此值得建立一张地图：
+上面几节聚焦“技术核心”；但仓库约三分之二的包属于接入面，它们全部消费同一核心脊柱，因此值得建立一张地图：
 
 | 面 | 包组（包数） | 职责 |
 |---|---|---|
@@ -143,14 +143,14 @@ flowchart LR
 | **互操作与早期包** | `packages/mcp`（1）、`packages/e2b`（3）、`packages/extensions`（4） | mcp-client 把外部 MCP 服务器工具注册进 `ctx.tools`；e2b = 沙箱 POC（sandbox + FS/subprocess 适配器）；extensions = agent 自我修改（实时插件/服务检视 + 模型编写的插件挂载/卸载） |
 | **支撑基础设施** | `packages/boot`、`test-support`、`util`、`examples`、`runtime-diagnostics` | 共享 app-bin 启动胶水；dev/test 基础设施（testkits、invariants、replay、mock LLM、Loader smokes）；零依赖工具库（`Branded<B>`、home 路径、超时、保留期）；演示 bundle；运行时诊断/硬性规定注册表 |
 
-!!! note "一条贯穿所有接入面的纪律"
- UI/工具展示是纯投影——"如何绘制"（工具卡片、队列状态）永远不进 session 日志；宿主按帧计算或实时推送，回放时重算。而**任何新的模型可见输入**仍必须新增 session 事件（仓库级硬规则）。Web 客户端据此成为"日志驱动的重放投影"，而非第二份事实来源。
+!!! note “一条贯穿所有接入面的纪律”
+ UI/工具展示是纯投影——“如何绘制”（工具卡片、队列状态）永远不进 session 日志；宿主按帧计算或实时推送，回放时重算。而**任何新的模型可见输入**仍必须新增 session 事件（仓库级硬规则）。Web 客户端据此成为“日志驱动的重放投影”，而非第二份事实来源。
 
 ## 4. 技术核心
 
 ### 4.1 Cordis 插件模型
 
-大多数插件框架只解决"注册与发现"；Cordis 更进一步，把"装载什么、何时装载、如何卸载"全部形式化。四个核心要点：
+大多数插件框架只解决“注册与发现”；Cordis 更进一步，把“装载什么、何时装载、如何卸载”全部形式化。四个核心要点：
 
 1. **插件是实现了 Service 的对象**：函数插件形如 `{ name, inject, Config, apply(ctx) }`；Service 子类插件由 Cordis 挂载进当前上下文。
 2. **Context 是服务仓库**：服务声明稳定的 `ctx.<key>`（如 `ctx.tools`），插件按 key 查找而非 import 具体实现。
@@ -174,20 +174,20 @@ flowchart LR
  ROLL --> REAPPLY["热重载：重新 apply"]
 ```
 
-<p class="mermaid-note">"注册 = 可逆副作用"让热重载与故障清理能可靠工作：任何贡献都能被 disposer 精确撤销。</p>
+<p class="mermaid-note">“注册 = 可逆副作用”让热重载与故障清理能可靠工作：任何贡献都能被 disposer 精确撤销。</p>
 
 ### 4.2 事件溯源会话日志
 
-dsh 的选择是：`Session` 只记录"发生了什么"，模型历史是每次现算的投影——这个结构在 `packages/core/session` 的 `SessionEvent` + `deriveMessages` 组织方式里一目了然。它的六条约定拆开讲：
+dsh 的选择是：`Session` 只记录“发生了什么”，模型历史是每次现算的投影——这个结构在 `packages/core/session` 的 `SessionEvent` + `deriveMessages` 组织方式里一目了然。它的六条约定拆开讲：
 
 <div class="card" markdown>
 
 1. **唯一数据源。**`Session` 是一条只追加、不修改的 `SessionEvent` 日志。模型的消息历史每次用 `deriveMessages` 从日志现算，不另存一份——回放也等于重新派生一遍。内存与磁盘都不留第二份副本，两份数据对不上的问题也就不存在。
-2. **模型可见 ⟺ 已记录。**这是唯一数据源的直接推论：历史是派生视图，那么模型能看到的任何内容，都必须能从日志重建。反过来，想给模型加一种新输入，就必须先加一种新的 session 事件（扩展 `SessionEventMap`，再写"从日志渲染它"的代码）。
-3. **可合并扩展。**加一种新事件类型往往要改核心包；dsh 用 TypeScript 的 `declare module` 声明合并，插件就能把新类型直接"塞"进 `SessionEventMap`——类型系统本身成了扩展点，这是相当少见的设计。
-4. **表面（surface）。**四种"产生消息"的事件（`system/message`、`user/message`、`assistant/message`、`tool/result`）都带 `surfaceOp`，取值 `append` 或 `{op:'replace', startSeq, endSeq}`（区间遮蔽）。投影时 `append` 按序排列，`replace` 整体替换旧的那一段。后面 5.2 节会看到，上下文压缩就靠 `replace` 实现——压缩不改日志，只追加一条替换事件（检查点载体是 `user/message`，不是被替换的 assistant 消息）。
+2. **模型可见 ⟺ 已记录。**这是唯一数据源的直接推论：历史是派生视图，那么模型能看到的任何内容，都必须能从日志重建。反过来，想给模型加一种新输入，就必须先加一种新的 session 事件（扩展 `SessionEventMap`，再写“从日志渲染它”的代码）。
+3. **可合并扩展。**加一种新事件类型往往要改核心包；dsh 用 TypeScript 的 `declare module` 声明合并，插件就能把新类型直接“塞”进 `SessionEventMap`——类型系统本身成了扩展点，这是相当少见的设计。
+4. **表面（surface）。**四种“产生消息”的事件（`system/message`、`user/message`、`assistant/message`、`tool/result`）都带 `surfaceOp`，取值 `append` 或 `{op:'replace', startSeq, endSeq}`（区间遮蔽）。投影时 `append` 按序排列，`replace` 整体替换旧的那一段。后面 5.2 节会看到，上下文压缩就靠 `replace` 实现——压缩不改日志，只追加一条替换事件（检查点载体是 `user/message`，不是被替换的 assistant 消息）。
 5. **无损 JSON 强制。**`append` 在写入源头做深度校验并冻结，序列化不了的东西（包括非有限浮点数）当场抛错。坏事件在源头就被拦住，进不了日志——日志里永远只有合法的数据。
-6. **崩溃恢复。**重载时发现 turn 没闭合（进程半路崩了），dsh 不截断也不回滚——大 turn 可能非常巨大，截断会丢内容。做法是合成一条 `turn/end { reason: {kind:'interrupted'} }` 把括号补平衡：宁可标记"这次被打断了"，也不能悄悄丢掉已经发生过的事实。
+6. **崩溃恢复。**重载时发现 turn 没闭合（进程半路崩了），dsh 不截断也不回滚——大 turn 可能非常巨大，截断会丢内容。做法是合成一条 `turn/end { reason: {kind:'interrupted'} }` 把括号补平衡：宁可标记“这次被打断了”，也不能悄悄丢掉已经发生过的事实。
 
 </div>
 
@@ -213,15 +213,15 @@ flowchart LR
 
 <p class="mermaid-note">日志永远是起点，投影和持久化都是它的下游，两者互不直接打交道。</p>
 
-!!! example "示例走查（surfaceOp=replace）"
- 常见的疑问是"replace 之后历史还完整吗"。走一遍就清楚了：上下文压力触发压缩后，日志会追加一条压缩检查点 `user/message`，其 `surfaceOp: {op:'replace', startSeq, endSeq}` 指向被摘要替换的消息区间——投影时它整体遮蔽该区间并替换为摘要，但日志本身只做追加，`seq` 依然连续。于是模型下一次请求看到的历史，永远是"从完整日志实时派生"的版本，绝不会读到过期快照。这也是"不另存"的用意所在：只要派生是纯函数，持久化和恢复就永远不用操心一致性问题。
+!!! example “示例走查（surfaceOp=replace）”
+ 常见的疑问是“replace 之后历史还完整吗”。走一遍就清楚了：上下文压力触发压缩后，日志会追加一条压缩检查点 `user/message`，其 `surfaceOp: {op:'replace', startSeq, endSeq}` 指向被摘要替换的消息区间——投影时它整体遮蔽该区间并替换为摘要，但日志本身只做追加，`seq` 依然连续。于是模型下一次请求看到的历史，永远是“从完整日志实时派生”的版本，绝不会读到过期快照。这也是“不另存”的用意所在：只要派生是纯函数，持久化和恢复就永远不用操心一致性问题。
 
 ### 4.3 能力扩展口三角色（产品可替换性的来源）
 
-一个**扩展口（seam）** = 三种角色：**Service Definition**（声明接口）、**Service Provider**（实现）、**Consumer**（使用者，通常是模型面向工具）。一个角色单独不构成扩展口；新增能力 = 同时设计三个角色。Provider 之间通过"共享执行世界"联动——例如 FS 与 subprocess 的 Provider 指向远程沙箱后，Bash/PTY/LSP 全部跟随迁移。
+一个**扩展口（seam）** = 三种角色：**Service Definition**（声明接口）、**Service Provider**（实现）、**Consumer**（使用者，通常是模型面向工具）。一个角色单独不构成扩展口；新增能力 = 同时设计三个角色。Provider 之间通过“共享执行世界”联动——例如 FS 与 subprocess 的 Provider 指向远程沙箱后，Bash/PTY/LSP 全部跟随迁移。
 
-!!! note "与普通插件框架的区别"
- 插件框架通常只解决"注册/发现"，dsh 的扩展口还要保证**语义一致替换**——接口覆盖完整的生命周期、错误码、取消、回滚约定，使一次 Provider 替换不留下行为死角。
+!!! note “与普通插件框架的区别”
+ 插件框架通常只解决“注册/发现”，dsh 的扩展口还要保证**语义一致替换**——接口覆盖完整的生命周期、错误码、取消、回滚约定，使一次 Provider 替换不留下行为死角。
 
 <p class="fig-cap">图 7：能力扩展口三角色——接口、实现、使用者的关系</p>
 
@@ -240,7 +240,7 @@ flowchart LR
 
 ### 4.4 类型技术（TypeScript 层）
 
-TS 项目的扩展通常靠"给接口留可选字段"；dsh 把类型系统本身做成扩展方式，三件套：
+TS 项目的扩展通常靠“给接口留可选字段”；dsh 把类型系统本身做成扩展方式，三件套：
 
 1. **`…Map → derived-union` 模式**：接口按判别标签键控，`keyof` 派生联合类型，插件用声明合并扩展。五个规范 map：`ContentBlockMap`、`MessageSourceMap`、`FinishReasonMap`、`TurnEndReasonMap`、`SessionEventMap`（前两者在 `llm/llm/src/types.ts`，后两者在 `core/session/src/types.ts,269`）。合并可扩展的联合在 `switch` 后落到文档化 default——联合随时可能被插件追加新键，穷尽性的 `assertNever` 断言在这里不成立。注意：turn/start 的 `trigger` 是内联判别对象（`{kind:'message', source:{kind:'user'}}`），不在五个规范 map 之列，只在单个 turn 内静态使用，不参与插件声明合并。
 2. **品牌化 ID（`Branded<B>`）**：跨包 ID 结构上是 string、类型上不可互换（`SessionId` ≠ `CallId`）。纯类型包 `util/brand` 零运行时依赖。
@@ -264,7 +264,7 @@ flowchart LR
 
 ### 4.5 作用域化注册（per-agent 能力隔离）
 
-`dsh-scope` 提供 `createScope/scopeOf/scopeTarget` 原语，使每个 agent 拥有独立 ctx：作用域内注册对自身可见、卸载时回滚、之后拒绝注册。Preset（会话级组合）通过 `isolate` realm 发布宿主不可见的隔离服务。工具注册表以此实现"全局层 + 祖先作用域链 + 自身注册"的可见性解析，并用 `ToolRestriction`（allow/deny）做继承过滤。
+`dsh-scope` 提供 `createScope/scopeOf/scopeTarget` 原语，使每个 agent 拥有独立 ctx：作用域内注册对自身可见、卸载时回滚、之后拒绝注册。Preset（会话级组合）通过 `isolate` realm 发布宿主不可见的隔离服务。工具注册表以此实现“全局层 + 祖先作用域链 + 自身注册”的可见性解析，并用 `ToolRestriction`（allow/deny）做继承过滤。
 
 <p class="fig-cap">图 9：作用域化注册——per-agent 能力隔离与可见性解析</p>
 
@@ -289,13 +289,13 @@ flowchart TD
 
 <p class="mermaid-note">工具目录 / 配置目录 / 持久化日志目录 / 模块图 / Cordis API 参考均由生成器产出，作用域原语（`core/scope`）本身是零依赖纯库。</p>
 
-> **mini 对照**：`miniharness/core/scope.py` —— 作用域原语（`createScope/scopeOf/scopeTarget/intercept`）与可见性解析；`miniharness/core/agent_loop/agent.py,131` 用 `scope_target` 给 agent 事件派发绑定作用域载体；工具注册表的"全局层 + 祖先链 + 自身"解析实现在 `miniharness/core/tools.py`。
+> **mini 对照**：`miniharness/core/scope.py` —— 作用域原语（`createScope/scopeOf/scopeTarget/intercept`）与可见性解析；`miniharness/core/agent_loop/agent.py,131` 用 `scope_target` 给 agent 事件派发绑定作用域载体；工具注册表的“全局层 + 祖先链 + 自身”解析实现在 `miniharness/core/tools.py`。
 
 ### 4.6 生成器驱动 + 门禁文化
 
 dsh 把工具目录、配置目录、持久化日志目录、模块图、Cordis API 参考全部交给 `scripts/gen-*.ts` 从源码生成，并经 `doc-sync` 新鲜度门禁校验，生成物与源码的任何脱节在 CI 就会失败。另有每文件 100% 覆盖率门禁（`test:coverage`）、`verify-export-jsdoc`、`verify-type-equiv`（文档内类型与源码逐字漂移检测）等数十个验证脚本。
 
-<p class="fig-cap">图 10：生成器 + 门禁文化——"源码即唯一真相"</p>
+<p class="fig-cap">图 10：生成器 + 门禁文化——“源码即唯一真相”</p>
 
 ```mermaid
 flowchart LR

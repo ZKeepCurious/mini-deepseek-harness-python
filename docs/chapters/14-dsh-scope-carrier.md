@@ -9,9 +9,9 @@
 
 ## 14.1 这一章要做什么
 
-第 2 章的 `isolate` 解决"同一个服务名在不同作用域解析到不同实现"。但事件派发还想要一种**更精细的路由**：一个监听器只接收"某个具体身份（agent / session / tool）"相关的事件，而不是整个作用域树。
+第 2 章的 `isolate` 解决“同一个服务名在不同作用域解析到不同实现”。但事件派发还想要一种**更精细的路由**：一个监听器只接收“某个具体身份（agent / session / tool）”相关的事件，而不是整个作用域树。
 
-dsh 用一个极小的原语解决这个问题：**不透明的 scope 键（`ScopeKey`）+ 一条 parent 关系 + 一个"仅用于路由"的事件载波（`scopeTarget`）**。这套做法叫 dsh_scope（上游 `@deepseek-ai/dsh-scope`）。
+dsh 用一个极小的原语解决这个问题：**不透明的 scope 键（`ScopeKey`）+ 一条 parent 关系 + 一个“仅用于路由”的事件载波（`scopeTarget`）**。这套做法叫 dsh_scope（上游 `@deepseek-ai/dsh-scope`）。
 
 `scopeParents` 这条 parent 关系同时驱动两个方向：
 
@@ -38,11 +38,11 @@ flowchart TB
 |---|---|
 | `ScopeKey` | 不透明、按身份比较（Python 里是最小可弱引用类，因为裸 `object` 不可弱引用）的身份键 |
 | `scopeParents` | 一个 `WeakMap<key, parentKey>`，记录谁是谁的 enclosing scope；一条关系 |
-| `scopeTarget(base, key)` | 铸一个"仅用于路由"的接收器（载波）：它不暴露 `base` 的属性，只携带"路由键 = key" |
-| 打标监听器 | 经 `this_arg=` 传一个载波的监听器，按"载波键或其祖先"过滤接纳 |
+| `scopeTarget(base, key)` | 铸一个“仅用于路由”的接收器（载波）：它不暴露 `base` 的属性，只携带“路由键 = key” |
+| 打标监听器 | 经 `this_arg=` 传一个载波的监听器，按“载波键或其祖先”过滤接纳 |
 | 未打标监听器 | 全局接纳（不受 scope 约束） |
 
-为什么需要"载波"而不是直接传 key 给 `emit`？因为 Cordis 的事件派发天然支持 `ctx.on(event, fn)` 注册一个监听器，监听器本身不带"我只关心哪个身份"的信息。dsh 的解法是：把"身份"焊进**接收器对象**（`scopeTarget` 的返回值），派发时检查监听器的接收器是否匹配当前事件的身份链——这样既有全局监听器、又有身份化监听器，且二者走同一条派发路径。
+为什么需要“载波”而不是直接传 key 给 `emit`？因为 Cordis 的事件派发天然支持 `ctx.on(event, fn)` 注册一个监听器，监听器本身不带“我只关心哪个身份”的信息。dsh 的解法是：把“身份”焊进**接收器对象**（`scopeTarget` 的返回值），派发时检查监听器的接收器是否匹配当前事件的身份链——这样既有全局监听器、又有身份化监听器，且二者走同一条派发路径。
 
 ## 14.3 实现
 
@@ -97,7 +97,7 @@ def create_scope(ctx, key, parent=None, name="scope"):
  return Scope(scoped, fiber)
 ```
 
-作用域上下文继承铸造方 fiber 的依赖 API，并**拥有**经它做出的每笔注册（fiber 拆解即逆序回滚，见第 2 章）。`Scope.dispose` 记忆化 `quiesce_fiber`：先 `fiber.dispose`，再跟随 `fiber.inertia` 排空。`inertia` 是 fiber 拆解期间在途的异步转换（第 2 章 §2.3），拆解后要等它到达静止点才能继续（同上游 `quiesceFiber`；mini 按"每个新惯性对象各消费一次"逼近上游"完成后置 undefined"的语义）。
+作用域上下文继承铸造方 fiber 的依赖 API，并**拥有**经它做出的每笔注册（fiber 拆解即逆序回滚，见第 2 章）。`Scope.dispose` 记忆化 `quiesce_fiber`：先 `fiber.dispose`，再跟随 `fiber.inertia` 排空。`inertia` 是 fiber 拆解期间在途的异步转换（第 2 章 §2.3），拆解后要等它到达静止点才能继续（同上游 `quiesceFiber`；mini 按“每个新惯性对象各消费一次”逼近上游“完成后置 undefined”的语义）。
 
 ### 3. `scope_of` —— 读最近的身份标号
 
@@ -112,7 +112,7 @@ def scope_of(ctx):
  return None
 ```
 
-沿 parent 链向上找第一个带 `_scope_key` 的节点（上游 `ctx[kScope]` 的原型继承等价；`Scope` 包装经 `__getattr__` 代理亦可用）。无标号上下文返回 `None`——意味着"全局"。
+沿 parent 链向上找第一个带 `_scope_key` 的节点（上游 `ctx[kScope]` 的原型继承等价；`Scope` 包装经 `__getattr__` 代理亦可用）。无标号上下文返回 `None`——意味着“全局”。
 
 ### 4. `scope_target` 载波 —— 事件只向上接纳
 
@@ -142,13 +142,13 @@ def scope_target(base, key):
  return carrier
 ```
 
-同上游 `index.ts`：`scopeTarget(base, key)` 保留 `base` 自身 Cordis filter，再按 scope 图接纳——**未打标 → 全局；打标 → 键或键的祖先命中才接纳**。注释写得很直白："事件沿 scope 链向上流、绝不向下（a tag BELOW the dispatch key stays excluded）"。
+同上游 `index.ts`：`scopeTarget(base, key)` 保留 `base` 自身 Cordis filter，再按 scope 图接纳——**未打标 → 全局；打标 → 键或键的祖先命中才接纳**。注释写得很直白：“事件沿 scope 链向上流、绝不向下（a tag BELOW the dispatch key stays excluded）”。
 
-这正是"注册向下、事件向上"的另一半：一个常驻组合（standing composition，进程启动时挂上、一直存在的宿主 root 就是这种）挂了祖先 scope 的监听器，就能收到其下每个 agent 的事件，而不必每个 agent 单独注册——这也是第 7、9 章里"一个会话店观察每个被组合 agent"的根基。
+这正是“注册向下、事件向上”的另一半：一个常驻组合（standing composition，进程启动时挂上、一直存在的宿主 root 就是这种）挂了祖先 scope 的监听器，就能收到其下每个 agent 的事件，而不必每个 agent 单独注册——这也是第 7、9 章里“一个会话店观察每个被组合 agent”的根基。
 
 ### 5. `ScopedLayers` —— 注册表的 scope 感知存储
 
-`dsh_scope` 还提供注册表存储层（上游 `store.ts`），让"按 scope 归属 + 按 scope 继承"的注册表不用每次手写：
+`dsh_scope` 还提供注册表存储层（上游 `store.ts`），让“按 scope 归属 + 按 scope 继承”的注册表不用每次手写：
 
 ```python
 class ScopedLayers:
@@ -206,11 +206,11 @@ class ScopedLayers:
  return ctx.effect(body, label)
 ```
 
-`NamedEntries`（插入序、命名、重复诊断、幂等撤销）与 `AnonymousEntries`（插入序、匿名、独立注册身份）是两层的具体存储。关键设计：**读从不创建 scope 层**（`peek` 链盲，只寻址某 scope 自身贡献；需要继承用 `chain_layers`）；注册把一次同步层变更挂到注册上下文（scope 可见性 + effect 归属），层空了才回收。第 3 章工具注册表（`core/tools.py`）正是用它实现"per-agent 工具隔离 + 全局工具作为后备"。
+`NamedEntries`（插入序、命名、重复诊断、幂等撤销）与 `AnonymousEntries`（插入序、匿名、独立注册身份）是两层的具体存储。关键设计：**读从不创建 scope 层**（`peek` 链盲，只寻址某 scope 自身贡献；需要继承用 `chain_layers`）；注册把一次同步层变更挂到注册上下文（scope 可见性 + effect 归属），层空了才回收。第 3 章工具注册表（`core/tools.py`）正是用它实现“per-agent 工具隔离 + 全局工具作为后备”。
 
 ## 14.4 mini 怎么用它：三处真实消费
 
-1. **agent/* 事件载波路由**（`core/scope.py` 派发）：所有 `agent/*` 派发点带 `this_arg=scope_target(loop 自身 scope 键)`，未打标 root 监听器全收、打标监听器按"载波键或其祖先"接纳、兄弟作用域隔离。
+1. **agent/* 事件载波路由**（`core/scope.py` 派发）：所有 `agent/*` 派发点带 `this_arg=scope_target(loop 自身 scope 键)`，未打标 root 监听器全收、打标监听器按“载波键或其祖先”接纳、兄弟作用域隔离。
 2. **会话 owner 路由**（`core/session_store.py`）：`session/created|disposed|event|flush` 经 `scope_target(session, scope_of(owner_ctx or self.ctx))` 派发——owner 及其祖先收到、兄弟/后代隔离（同上游 `scopeTarget(session, scopeOf(store.ctx))`）。
 3. **工具注册表 scope 视图**（`core/tools.py`）：`ScopedLayers` 让 `resolve`/缺省视角 = 注册表 root 的 scope 键，显式 scope 沿父链最近者胜，全局层作为后备。
 

@@ -2,12 +2,12 @@
 
 <p class="lead">对应论文第 7–9 节。实验、§8 开放方向与 SA-S-01 摘要见 [设计抽象 §9](design-abstract.md#sec-9-principles)；检验口径见 [principles.md](principles.md)。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     本节保留原文与译文；开放问题默认 **不采纳** 为 mini 义务。
 
 ## 7–9. Experiments, Open Questions, Conclusion
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     ## 7. Preliminary Experiments
 
@@ -35,7 +35,7 @@
 
     Looking back at the design as a whole, we have not proposed a new theory. Instead, we have applied classic engineering ideas from computer systems to building agent systems. Some of the designs in this article have been implemented in dsh-superagent-prototype. This plugin is only a prototype provided to validate the technical approach; it is not an official DeepSeek product.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     **第 7 节 初步实验** — 为评估调度与路由设计，在两层做初步实验：端到端对比双层架构+订阅直送与单 Session 方案（7.1）；单独压测 Router 批处理（7.2）。实验为合成负载与简化环境，结果仅作**初步参考**。
 
@@ -47,6 +47,6 @@
 
     **7.2 Router 批处理** — 需决策的 Trigger 到达率约 1→40/分钟时，平均批大小 1.0→2.8，单次请求时长 2.5→3.9 秒，摊销决策推理时间 6.4→1.6 秒。
 
-    **第 8 节 开放问题** — **8.1** 双层如何扩展：「单 Router Session + 订阅直送 + Worker 不直连」覆盖当前日常任务，但规模与耦合度上升可能超出单 Router；何时分片、Worker 何时直连、何种协作拓扑需更多验证；Router 层事件评估/分派/召回的系统-模型协同设计值得探索；Chain of Recall 主要服务近期任务，**月级长期记忆**成扩展瓶颈。**8.2** Session 对用户隐藏后，任务如何呈现、项目管理 UX 如何自然；聊天窗口中心交互有路径依赖；Issue/PR 等领域界面可承载更多交互；进行中的人机协同（介入、接管、与后台并行协作）仍待探索；体验高度依赖领域与个人风格，DSH 开放架构利于定制。**8.3** 单实例内全局上下文假设在组织扩大时变为**上下文共享/隔离边界**部署决策；多实例间协作为 **A2A**，在无共享上下文与不同权限边界下如何安全可靠仍开放。**8.4** 事件驱动扩大不可信输入面；云 Loop + 本地 daemon 假设互信，prompt 注入或入侵可波及连接设备；须避免凭据进入模型上下文的机制，否则难以广泛采用。
+    **第 8 节 开放问题** — **8.1** 双层如何扩展：“单 Router Session + 订阅直送 + Worker 不直连”覆盖当前日常任务，但规模与耦合度上升可能超出单 Router；何时分片、Worker 何时直连、何种协作拓扑需更多验证；Router 层事件评估/分派/召回的系统-模型协同设计值得探索；Chain of Recall 主要服务近期任务，**月级长期记忆**成扩展瓶颈。**8.2** Session 对用户隐藏后，任务如何呈现、项目管理 UX 如何自然；聊天窗口中心交互有路径依赖；Issue/PR 等领域界面可承载更多交互；进行中的人机协同（介入、接管、与后台并行协作）仍待探索；体验高度依赖领域与个人风格，DSH 开放架构利于定制。**8.3** 单实例内全局上下文假设在组织扩大时变为**上下文共享/隔离边界**部署决策；多实例间协作为 **A2A**，在无共享上下文与不同权限边界下如何安全可靠仍开放。**8.4** 事件驱动扩大不可信输入面；云 Loop + 本地 daemon 假设互信，prompt 注入或入侵可波及连接设备；须避免凭据进入模型上下文的机制，否则难以广泛采用。
 
     **第 9 节 结论** — 整体设计并非新理论，而是把**经典系统工程思想**用于 agent 系统；实现随技术演进，系统设计思想或更长久。基于 DSH 的内部实例已持续运行。瓶颈转向人类注意力；双层、事件驱动、跨信道异步、存算分离、Watchdog 外环让系统接管繁琐 Session 管理与上下文同步，人更远离执行细节、面向决策与验收。Agent 从被动聊天窗口演变为数字环境中常在线的协作体。文中部分设计已在 **dsh-superagent-prototype** 验证；该插件仅为验证技术路线，**非官方 DeepSeek 产品**。

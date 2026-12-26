@@ -1,7 +1,7 @@
 # ROADMAP：MiniHarness 的方向与规划
 
-> 项目目标：用 Python（成熟开源库优先，无语义等价库时才用标准库手写）从 0 到 1 复现 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的核心约定，逐模块对照上游（`deepseek-harness/`）解读与重写；目标是**面向产品化的生产就绪**——凡真实部署中构成可靠性/安全/互操作/体验实质风险的项，不因「教学/demo 可接受」豁免，按生产就绪标准补齐或立项。
-> 原则：每个阶段可独立运行、有测试、可演示；优先"约定正确"而非"功能齐全"。分阶段学习路线见 [docs/guides/learning-paths.md](docs/guides/learning-paths.md) 与 [docs/report/05-roadmap.md](docs/report/05-roadmap.md) Mini P0～P5；模块总图见 [docs/system-map.md](docs/system-map.md)。
+> 项目目标：用 Python（成熟开源库优先，无语义等价库时才用标准库手写）从 0 到 1 复现 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的核心约定，逐模块对照上游（`deepseek-harness/`）解读与重写；目标是**面向产品化的生产就绪**——凡真实部署中构成可靠性/安全/互操作/体验实质风险的项，不因“教学/demo 可接受”豁免，按生产就绪标准补齐或立项。
+> 原则：每个阶段可独立运行、有测试、可演示；优先“约定正确”而非“功能齐全”。分阶段学习路线见 [docs/guides/learning-paths.md](docs/guides/learning-paths.md) 与 [docs/report/05-roadmap.md](docs/report/05-roadmap.md) Mini P0～P5；模块总图见 [docs/system-map.md](docs/system-map.md)。
 
 ## 覆盖范围
 
@@ -35,7 +35,7 @@ Super-agent 设计参照（论文 + prototype 译文与候选原则）见 [docs/
 
 - **图像卸载决策（message 投影）**：`core/session/projections.py`（L0）+ `compaction/image_offload.py`（L2）——`image/offload` durable 事件记录要永久卸载的输入图片 occurrence（当前 surface 的 user/message 或 tool/result 节点、深度优先序号、严格递增 + 拆分校验 fail-closed）；`derive_messages` 经 `fold_projections` 把选中 occurrence 投影为不可变 offloaded 副本（身份保留），模型侧投影为占位文本；`offload_oldest_images` + `agent/request-error` 上的 `IMAGE_OFFLOAD_REQUIRED` surface 修复（不消耗重试预算、不落 retry 事件）对应上游 `compaction-image-offload`。会话格式目录新增 `read_released_header` / `encode_current_header` / `encode_current_event`（对应 `session-format-catalog`）。
 
-- **PTC 运行时（ptc-runtime）**：PTC = programmatic tool calls（程序化工具调用）——模型写一段程序、在程序内通过宿主异步绑定调用工具的模式（上游更名记录：`packages/.agents/notes/archived/architecture/2026-08-25-rename-code-mode-to-ptc.md`，旧称 "Code Mode"）。`miniharness/ptc_runtime/`（L1）——`PtcRuntime` Service Definition（`ctx.ptcRuntime`）+ 保留名常量 + 绑定校验；`PythonPtcRuntime` 每请求在全新 CPython 子进程跑模型 Python（顶层 await/return），绑定经 stdin/stdout 行 JSON 协议桥接，墙钟预算/中止/输出上限 + 正交失败分类（exception/timeout/abort/worker-exit/invalid-output/output-limit/protocol）+ `programFormat`（`'function-body'`）/`release(owner)` Service 默认 + `stateOwner` 透传；`install_ptc_runtime(ctx)`。载体差异：上游 Node 后端 worker/subprocess + fd-3 wire，mini CPython 子进程 + 行 JSON；子进程非安全边界（上游同款声明）。**PTC 模式 `run_code` 工具**：`miniharness/ptc/run_code.py`（L2，tools-presentation seam）——程序经 `tools.<name>` 调用 agent 可见工具，子派发落 `tool/ptc-dispatch-start`/`tool/ptc-dispatch`（`subCallId`=`<parent>:ptc:<n>`），只有外层精心挑选结果进模型历史；`describe`/`parameters` 按 runtime 语言取 flavor；`stateOwner` = 调用 Agent，owner 结束时经 `agent.ctx` effect `release(agent)`。载体差异：上游用 registry 分阶段调度接口 + 并发池，mini 经 `run_pipeline` 顺序执行（并发上限简化登记）。
+- **PTC 运行时（ptc-runtime）**：PTC = programmatic tool calls（程序化工具调用）——模型写一段程序、在程序内通过宿主异步绑定调用工具的模式（上游更名记录：`packages/.agents/notes/archived/architecture/2026-08-25-rename-code-mode-to-ptc.md`，旧称 “Code Mode”）。`miniharness/ptc_runtime/`（L1）——`PtcRuntime` Service Definition（`ctx.ptcRuntime`）+ 保留名常量 + 绑定校验；`PythonPtcRuntime` 每请求在全新 CPython 子进程跑模型 Python（顶层 await/return），绑定经 stdin/stdout 行 JSON 协议桥接，墙钟预算/中止/输出上限 + 正交失败分类（exception/timeout/abort/worker-exit/invalid-output/output-limit/protocol）+ `programFormat`（`'function-body'`）/`release(owner)` Service 默认 + `stateOwner` 透传；`install_ptc_runtime(ctx)`。载体差异：上游 Node 后端 worker/subprocess + fd-3 wire，mini CPython 子进程 + 行 JSON；子进程非安全边界（上游同款声明）。**PTC 模式 `run_code` 工具**：`miniharness/ptc/run_code.py`（L2，tools-presentation seam）——程序经 `tools.<name>` 调用 agent 可见工具，子派发落 `tool/ptc-dispatch-start`/`tool/ptc-dispatch`（`subCallId`=`<parent>:ptc:<n>`），只有外层精心挑选结果进模型历史；`describe`/`parameters` 按 runtime 语言取 flavor；`stateOwner` = 调用 Agent，owner 结束时经 `agent.ctx` effect `release(agent)`。载体差异：上游用 registry 分阶段调度接口 + 并发池，mini 经 `run_pipeline` 顺序执行（并发上限简化登记）。
 
 - **会话检查点策略（session-checkpoint-policy）**：`seams/session_checkpoint.py`（L3）+ `SessionStore.checkpoint`（fail-closed）——三种语义持久化屏障（模型请求前 / 顶层工具体前 / 每步边界），经 `agent/checkpoint` / `tools/pre-execute` / `agent/pre-step` 三个挂点；取消落在检查点窗口内折叠为 canonical `ABORTED_BEFORE_DISPATCH`，检查点失败 fail-closed 不进入下游副作用；嵌套工具派发复用外层检查点。`install_checkpoint_policy(ctx)` opt-in 装配。载体差异：上游经 `llm/stream` 服务 waterfall 延迟适配器构造，mini 单一 adapter 直接调用故改用 `agent/checkpoint` waterfall。
 
@@ -63,7 +63,7 @@ Super-agent 设计参照（论文 + prototype 译文与候选原则）见 [docs/
 
 - **pwsh 变体**：`miniharness/shell/{pwsh_local,pwsh_sandbox}.py` + `miniharness/tool_pwsh/`（L3）——`PwshLocalExecutor`（`pwsh -NoLogo -NoProfile -NonInteractive -Command` + UTF-8 编码前导 + PATH/ProgramFiles 解析 + Windows PowerShell 5.1 兜底）、`SandboxPwshExecutor`（confine + 三路归因）、`tool_pwsh`（三态 + jobs 集成 + `kind:'pwsh'`）；`install_pwsh_executor`/`install_bash_executor` 幂等。
 
-- **工作流**：`miniharness/workflow/`（L2 接缝：WorkflowEngine 服务定义 + WorkflowError 码 + validate_meta + 六事件）+ `miniharness/workflow_ptc/`（L3 引擎：`PtcWorkflowEngine` 经 `PythonPtcRuntime` 绑定面执行 Python 工作流脚本——`workflowHost` 绑定 begin/startChild/childResult/disposeChild/progress + 六脚本全局 + FIFO 并发槽 + caps + schema 子集 + 结果物化 + 取消；guest 执行受 workflow-ptc 沙箱门约束，`sandboxPolicy` 经 PTC `resolve` 透传并在声明 `sandbox_mode` 时 confine worker）+ `miniharness/tool_workflow/`（L3 模型工具 + durable 记录 + 后台作业）。**载体差异**：脚本语言 JS→Python（同 run_code flavor）；子代理 structured 输出无载体（schema 子代理按上游「缺 structured = 失败 → null」语义）。
+- **工作流**：`miniharness/workflow/`（L2 接缝：WorkflowEngine 服务定义 + WorkflowError 码 + validate_meta + 六事件）+ `miniharness/workflow_ptc/`（L3 引擎：`PtcWorkflowEngine` 经 `PythonPtcRuntime` 绑定面执行 Python 工作流脚本——`workflowHost` 绑定 begin/startChild/childResult/disposeChild/progress + 六脚本全局 + FIFO 并发槽 + caps + schema 子集 + 结果物化 + 取消；guest 执行受 workflow-ptc 沙箱门约束，`sandboxPolicy` 经 PTC `resolve` 透传并在声明 `sandbox_mode` 时 confine worker）+ `miniharness/tool_workflow/`（L3 模型工具 + durable 记录 + 后台作业）。**载体差异**：脚本语言 JS→Python（同 run_code flavor）；子代理 structured 输出无载体（schema 子代理按上游“缺 structured = 失败 → null”语义）。
 
 - **多 provider 协议适配器**：`miniharness/llm/pi_ai.py`——`PiAiAdapter(LlmAdapter)`：profile 解析/校验（api 闭集/baseURL/apiKeyEnv/模型容量）、按 provider+model 路由到 anthropic-messages / openai-completions / openai-responses 三协议（httpx 异步传输）、apiKeyEnv 凭据解析、模型能力/发现。**载体差异**：无 `ctx.llm` 注册表与 dormant→live 动态切换（mini 单适配器架构）；pi-ai SDK 目录数据与 OAuth 流不移植。
 
@@ -77,7 +77,7 @@ Super-agent 设计参照（论文 + prototype 译文与候选原则）见 [docs/
 
 ## 上游包观察清单（未复现，暂不纳入范围）
 
-以下上游 `packages/` 包尚未复现，可作为扩充复现范围的候选；多数属于"能力扩展口 + 消费工具"的延伸，核心约定不依赖它们。部分包只复现了切片（`client` 仅 ui-trajectory、`host` 仅 frontend-static / webserver 切片、`util` 仅 `home-paths`/`code-language`/`output-retention` 三件、`typert` 仅 wire 协议类型），权威归属以 [docs/architecture.md](docs/architecture.md) 映射表为准。
+以下上游 `packages/` 包尚未复现，可作为扩充复现范围的候选；多数属于“能力扩展口 + 消费工具”的延伸，核心约定不依赖它们。部分包只复现了切片（`client` 仅 ui-trajectory、`host` 仅 frontend-static / webserver 切片、`util` 仅 `home-paths`/`code-language`/`output-retention` 三件、`typert` 仅 wire 协议类型），权威归属以 [docs/architecture.md](docs/architecture.md) 映射表为准。
 
 - **能力类**：`ssh`
 - **横切类**：`runtime-diagnostics`

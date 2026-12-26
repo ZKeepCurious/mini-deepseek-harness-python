@@ -6,7 +6,7 @@
 
 ## 7.6 JSON-RPC 信封最小子集（`miniharness/protocol/sdk.py`） {#sec-7-6}
 
-> 对应 dsh 真实源码：`packages/sdk/protocol`（`transport.ts` + `types.ts`）。信封层完全一致，三个方法（initialize / session/prompt / shutdown）接在内存假模型上，"可编程驱动 harness"成立。
+> 对应 dsh 真实源码：`packages/sdk/protocol`（`transport.ts` + `types.ts`）。信封层完全一致，三个方法（initialize / session/prompt / shutdown）接在内存假模型上，“可编程驱动 harness”成立。
 
 ### 7.6.1 线协议（`JsonRpcLineTransport`）
 
@@ -18,7 +18,7 @@ newline-delimited JSON-RPC 2.0，每行一个紧凑 JSON 帧。帧分类与上�
 
 细节：畸形 JSON 行忽略；`request` 的 id 为 `req_` + uuid（无连字符）；params 归一化（数组/标量折叠为 `{}`）；`close()` 拒绝全部 pending 而不销毁流；`flush()` 以空行 barrier 表达语义。
 
-mini 的同步近似：上游是字节流 + async，mini 是"行馈送 + 内存输出"——`request()` 返回 `PendingRequest`，feed 到对应响应帧时 settle。帧分类、错误码、id 配对语义完整保留。
+mini 的同步近似：上游是字节流 + async，mini 是“行馈送 + 内存输出”——`request()` 返回 `PendingRequest`，feed 到对应响应帧时 settle。帧分类、错误码、id 配对语义完整保留。
 
 ### 7.6.2 最小运行服务（`SdkRuntime`）
 
@@ -46,7 +46,7 @@ mini 的同步近似：上游是字节流 + async，mini 是"行馈送 + 内存�
 
 ### 7.6.4 互操作验证：官方 Python SDK 驱动 mini worker
 
-互操作测试用上游官方 `python/sdk` 的 `DeepSeekHarness` 客户端，经私有 `_launch_args` 关键字把 mini worker 起成子进程（`python -m miniharness.seams.subagent.worker sdk`）。它回答的是"wire 约定是否双向成立"，而不是"mini 自己能不能跑"。
+互操作测试用上游官方 `python/sdk` 的 `DeepSeekHarness` 客户端，经私有 `_launch_args` 关键字把 mini worker 起成子进程（`python -m miniharness.seams.subagent.worker sdk`）。它回答的是“wire 约定是否双向成立”，而不是“mini 自己能不能跑”。
 
 - **客户端不把响应当答案**：`Session.run` 发出 `session/prompt` 后，先等 `agent/inbox/spliced` 的 `inserted` 里出现回执的 `messageId`，再收集 `assistant/message` 与 `turn/end`，直到 `session.status` 变成 `idle` 才结算 `final_response` / `finish_reason`。这验证了两条约定：回执 id 是真实入队消息 id；回合结束以 status 通知为准。
 - **会话复用只推新事件**：同一会话第二次 run 时，mini worker 用 `_event_boundary` 记住上次透传的边界，只发本次投递后的事件。若重发历史回合，客户端会拿到重复消息，测试会因客户端 `received` 门控侥幸遮蔽而假通过（上游服务端同样只推新增事件）。第二个回合的 `turn/end` 里 turn == 2，证明会话状态被复用而不是重建。

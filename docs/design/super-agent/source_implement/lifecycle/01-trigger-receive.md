@@ -10,7 +10,7 @@
 
 Source 插件（GitHub、飞书等）掌握 channel API、Thread 元数据与读指针，但 **Ticket / Thread 域状态的唯一写者是 Engine**（`core/intake.ts` 等）。Source 通过 `SourceContext.receive(trigger)` 把事件交给主机；主机经 `Passes.receive` 合并泵请求后调用 `Engine.receive`。这样 duplicate 检测、Policy 过滤、fan-out 与 Eval 排队都在同一套 `atomic` 事务里完成，Source 侧不必理解 Mandate 或 Assignment。
 
-若把 `scope` 设成「未监听」，Trigger 仍会 **persist**（便于审计与面板展示），但 disposition 记为 `filtered`，不会 fan-out 也不会进 Eval——这是「记录但不行动」与「根本没收」的区别。
+若把 `scope` 设成“未监听”，Trigger 仍会 **persist**（便于审计与面板展示），但 disposition 记为 `filtered`，不会 fan-out 也不会进 Eval——这是“记录但不行动”与“根本没收”的区别。
 
 ## 从 Source 到 Intake 的步骤
 
@@ -25,7 +25,7 @@ Source 插件（GitHub、飞书等）掌握 channel API、Thread 元数据与读
    - **wake**：fan-out 之后尝试 `Tickets.wake`（例如 Policy 变更后 ended Ticket 因新消息复活——与 [Policy 变更](06-policy-changed.md) 交叉）。
 4. **Pass 继续 `pumpOnce`**：在同一轮或下一轮调用 `Engine.evaluateDue`，可能 `Evals.start` 并 `assessor.request`（见 [evaluateDue](05-evaluate-due.md) 与下一章）。
 
-`followupOwners` 是核心分叉：若人的 follow-up 仍由某 Ticket 的 worker「占有」，Trigger **不会**进入 Eval，主 Session 对该 Thread 通常只能 `stop` 而非 accept 新票。否则 Eval 会与已有 worker 并行决策，破坏「一张票一个 mandate」的模型。
+`followupOwners` 是核心分叉：若人的 follow-up 仍由某 Ticket 的 worker“占有”，Trigger **不会**进入 Eval，主 Session 对该 Thread 通常只能 `stop` 而非 accept 新票。否则 Eval 会与已有 worker 并行决策，破坏“一张票一个 mandate”的模型。
 
 ## GitHub：多 Thread 与 PR
 
@@ -53,7 +53,7 @@ GitHub 与 Feishu 文件族对照见 [reference § Sources](../reference-semanti
 
 ## 路由与 hand-back（不在 receive 内完成）
 
-主 Session **attach** 或 worker **handback** 会改变「这条 Trigger 下一步进 Eval 还是留在 worker」，发生在 receive **之后**。见 [侧路径](../side-paths.md)，避免与本章 intake 混淆。
+主 Session **attach** 或 worker **handback** 会改变“这条 Trigger 下一步进 Eval 还是留在 worker”，发生在 receive **之后**。见 [侧路径](../side-paths.md)，避免与本章 intake 混淆。
 
 ## 涉及模块
 
@@ -70,7 +70,7 @@ GitHub 与 Feishu 文件族对照见 [reference § Sources](../reference-semanti
 
 - Trigger / Thread / disposition 行：**Engine（Intake）** 在 `atomic` 内写入。
 - Source 仅更新 Thread `meta`、读指针（经 `SourceContext`），**不**直接改 Ticket。
-- filtered Trigger 仍保存，避免「面板看不到被拒消息」。
+- filtered Trigger 仍保存，避免“面板看不到被拒消息”。
 
 ## 边界与反例
 

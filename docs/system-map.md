@@ -1,6 +1,6 @@
 # 系统地图
 
-<p class="lead">MiniHarness 是「一条 Session 事件日志 + 一个 Cordis 式 Context」上生长的功能模块树；分章教程每章对应一块可独立验收的能力，不是十六个互不相关的子项目。详表与依赖规则见 <a href="architecture.md">architecture.md</a>；上游解读见 <a href="report/index.md">report/index.md</a>。</p>
+<p class="lead">MiniHarness 是“一条 Session 事件日志 + 一个 Cordis 式 Context”上生长的功能模块树；分章教程每章对应一块可独立验收的能力，不是十六个互不相关的子项目。详表与依赖规则见 <a href="architecture.md">architecture.md</a>；上游解读见 <a href="report/index.md">report/index.md</a>。</p>
 
 ## 定位（三句）
 

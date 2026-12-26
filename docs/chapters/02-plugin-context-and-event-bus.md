@@ -9,9 +9,9 @@
 
 ## 2.1 这一章要做什么
 
-第 1 章解决"事实怎么存"——一条只追加的事件日志。这一章解决"功能怎么插"。
+第 1 章解决“事实怎么存”——一条只追加的事件日志。这一章解决“功能怎么插”。
 
-一个可扩展的 agent 运行时，绕不开三个问题。任何一个没答好，"一切皆插件"就立不住：
+一个可扩展的 agent 运行时，绕不开三个问题。任何一个没答好，“一切皆插件”就立不住：
 
 1. **插件之间怎么互相取用，而不互相 import。**
    工具插件要用文件系统能力。如果它 `import` 某个具体的本地实现，那么把文件系统换成沙箱实现时，所有工具插件都得改。正确的做法是让插件只认一个稳定的名字，实现放在名字背后。
@@ -34,7 +34,7 @@
 | 服务（service） | 挂在上下文上的一个对象，按字符串 key 存取，如 `ctx.get("fs")` |
 | 插件（plugin） | 一段 `apply(ctx, config)` 代码；装载时它注册服务、挂监听器 |
 | 副作用（effect） | 插件登记的一处可撤销改动；每处都附带逆操作 |
-| fiber | 承载"一个上下文名下全部副作用 + 生命周期状态"的单元 |
+| fiber | 承载“一个上下文名下全部副作用 + 生命周期状态”的单元 |
 | waterfall | 一条监听器链；每个监听器可以调 `next()` 继续，或直接返回从而短路 |
 | 隔离标签（isolate label） | 服务存储的命名空间；同一个 key 换标签就是另一份服务 |
 
@@ -44,13 +44,13 @@
 
 `Context` 是一个服务仓库：`provide(key, value)` 把实现挂上去，`get(key)` 按名字取回来。两边都不提具体类型，只认 key。
 
-存储本身是一张按**隔离标签**键控的全局表（上游 `reflect.ts` 的 `ctx[isolate][name]`）。一个上下文提供 `key` 时，真正写入的键是"这个 key 在当前隔离标签下"的位置。默认标签是根标签，所以根上提供的服务（`fs`、`tools`、`jobs` 等进程级服务）对所有作用域可见；某个 agent 想用自己那一套 `tools`，就换一个隔离标签，两者互不冲撞。
+存储本身是一张按**隔离标签**键控的全局表（上游 `reflect.ts` 的 `ctx[isolate][name]`）。一个上下文提供 `key` 时，真正写入的键是“这个 key 在当前隔离标签下”的位置。默认标签是根标签，所以根上提供的服务（`fs`、`tools`、`jobs` 等进程级服务）对所有作用域可见；某个 agent 想用自己那一套 `tools`，就换一个隔离标签，两者互不冲撞。
 
-这里有一条反直觉但重要的规定：**同一标签下重复提供同一个 key 直接报错**，而不是"后者覆盖前者"。覆盖看着方便，实际会让"到底谁生效"变成难查的谜。要多个实例，用 `isolate()` 换标签，而不是指望覆盖。
+这里有一条反直觉但重要的规定：**同一标签下重复提供同一个 key 直接报错**，而不是“后者覆盖前者”。覆盖看着方便，实际会让“到底谁生效”变成难查的谜。要多个实例，用 `isolate()` 换标签，而不是指望覆盖。
 
 ### 四种派发
 
-事件总线有四种模式，选哪种取决于"这次要的是通知、决策、还是变换"：
+事件总线有四种模式，选哪种取决于“这次要的是通知、决策、还是变换”：
 
 | 模式 | 语义 | 典型用途 |
 |---|---|---|
@@ -74,10 +74,10 @@ flowchart LR
   end
 ```
 
-`waterfall` 是这里唯一能"否决"的模式。权限插件拿到 `(payload, next)` 后，如果认为该拒绝，就不调 `next()`、直接返回 `{kind:'deny'}`——链条到此为止，这个返回值就是最终决策。普通广播没有返回通道，做不到这件事。
+`waterfall` 是这里唯一能“否决”的模式。权限插件拿到 `(payload, next)` 后，如果认为该拒绝，就不调 `next()`、直接返回 `{kind:'deny'}`——链条到此为止，这个返回值就是最终决策。普通广播没有返回通道，做不到这件事。
 
-!!! warning "同步实现里 parallel 与 serial 是同一个东西"
-    Cordis 本体的 `parallel` 和 `serial` 是异步的：`parallel` 用 `Promise.all` 并发，`serial` 逐个 `await`，两者行为不同。mini 的教学实现是同步的——同步代码无法真正并发，所以 `parallel` 与 `serial` 都退化成"按注册序逐个调用、收集结果"，代码完全相同。并发与顺序的区别只体现在异步变体上——`aparallel`（`asyncio.gather`）与 `aserial`（逐个 `await`）语义不同；`aemit` / `awaterfall` 则是 `emit` / `waterfall` 的 async 版。仓库实现同时提供四套异步变体，`agent/pre-step` 等流水线走的是异步那套。
+!!! warning “同步实现里 parallel 与 serial 是同一个东西”
+    Cordis 本体的 `parallel` 和 `serial` 是异步的：`parallel` 用 `Promise.all` 并发，`serial` 逐个 `await`，两者行为不同。mini 的教学实现是同步的——同步代码无法真正并发，所以 `parallel` 与 `serial` 都退化成“按注册序逐个调用、收集结果”，代码完全相同。并发与顺序的区别只体现在异步变体上——`aparallel`（`asyncio.gather`）与 `aserial`（逐个 `await`）语义不同；`aemit` / `awaterfall` 则是 `emit` / `waterfall` 的 async 版。仓库实现同时提供四套异步变体，`agent/pre-step` 等流水线走的是异步那套。
 
 ## 2.3 实现
 
@@ -122,7 +122,7 @@ class Context:
 
 写法上，`provide` 返回的是一个 disposer：调用它就把服务摘掉。这个 disposer 通过 `self.effect(...)` 登记进 fiber；下一节会讲 `effect` 为什么这么设计。
 
-`get(..., strict=True)` 默认只认"提供者已经激活"的服务。服务还在装载中或已卸载时，取到 `None` 而不是拿到一个半成品。这条规则让"依赖还没就绪"和"依赖已消失"变成同一种可观察状态，调用方只需处理 `None`。
+`get(..., strict=True)` 默认只认“提供者已经激活”的服务。服务还在装载中或已卸载时，取到 `None` 而不是拿到一个半成品。这条规则让“依赖还没就绪”和“依赖已消失”变成同一种可观察状态，调用方只需处理 `None`。
 
 ### 2. 事件监听与四种派发
 
@@ -174,7 +174,7 @@ def serial(self, event, payload=None):
 return fn(cur, lambda new=cur: step(new))
 ```
 
-它把"继续"做成了一个回调 `next` 交给监听器。监听器调 `next(new)`，就用 `new` 作为新的 payload 递归进入下一位；不调 `next`，`fn` 就直接返回，`step` 原样把这个返回值交回调用方——链条短路。所谓"否决权"，不过是"拿到了 `next` 却选择不用"。
+它把“继续”做成了一个回调 `next` 交给监听器。监听器调 `next(new)`，就用 `new` 作为新的 payload 递归进入下一位；不调 `next`，`fn` 就直接返回，`step` 原样把这个返回值交回调用方——链条短路。所谓“否决权”，不过是“拿到了 `next` 却选择不用”。
 
 测试里能看到这个语义：
 
@@ -215,9 +215,9 @@ def effect(self, execute, label="anonymous"):
 - 返回 awaitable / 生成器 → 异步 setup；拆解时先等 setup 结束再清理（setup barrier）；
 - 返回其它 → `TypeError: Invalid effect`（响亮失败）。
 
-所以 `provide`、`on` 的写法都是"包一层 lambda，里面返回真正的清理函数"——lambda 立刻执行，它返回的那个内层函数被收集为 disposer。
+所以 `provide`、`on` 的写法都是“包一层 lambda，里面返回真正的清理函数”——lambda 立刻执行，它返回的那个内层函数被收集为 disposer。
 
-为什么执行体要立即执行，而不是等到某个统一时机？因为执行体自己可能继续登记别的东西（再挂监听器、再开一个 effect）。这些登记必须当场生效，拆解时才能"装了什么就拆什么"。配套的规则是**注册先于执行**：登记表先记下这条 effect，再跑执行体。这样即使执行体跑到一半触发拆解，拆解器也能看到这条"还没 setup 完"的记录，先挂一个 barrier 等它结束再清理。
+为什么执行体要立即执行，而不是等到某个统一时机？因为执行体自己可能继续登记别的东西（再挂监听器、再开一个 effect）。这些登记必须当场生效，拆解时才能“装了什么就拆什么”。配套的规则是**注册先于执行**：登记表先记下这条 effect，再跑执行体。这样即使执行体跑到一半触发拆解，拆解器也能看到这条“还没 setup 完”的记录，先挂一个 barrier 等它结束再清理。
 
 承载这些的是 **fiber**（上游 `vendor/cordis/src/fiber.ts`）。每个上下文对应一根 fiber，`fiber._disposables` 就是它名下的 effect 列表，`fiber.dispose()` 逆序回滚全部：
 
@@ -234,7 +234,7 @@ FiberState: PENDING → LOADING → ACTIVE → UNLOADING → DISPOSED
 
 ### 4. 作用域与依赖驱动激活
 
-作用域是"带独立 fiber 的子上下文"。中间件为每个 agent 开一个作用域，per-agent 的服务与监听器就各归各家：
+作用域是“带独立 fiber 的子上下文”。中间件为每个 agent 开一个作用域，per-agent 的服务与监听器就各归各家：
 
 ```python
 def create_scope(self, name="scope", parent=None):
@@ -304,7 +304,7 @@ python -m unittest tests.test_bus tests.test_fiber -v
 - `context.ts` + `reflect.ts`：`provide`/`get`/`set`/`isolate`/`effect`/`dispose` 的完整实现。重点是 `effect` 的 execute 形态、注册先于执行、`disposeAfter(waitForSetup())` 重入保护、按隔离标签键控的全局 store、`notify` 的标签过滤。
 - `fiber.ts`：fiber 状态机、`internal/status`、`internal/plugin`、`_setEpoch` 依赖重载、`inertia` 在途转换、`_unload` 的并发拆解。mini 复现了装载半边与依赖驱动注册表；epoch 热重载在 mini 走 HMR 与 `watch_user_patches` 路径（第 13 章）。
 - `events.ts`：四种派发模式的异步版本——`parallel`/`serial` 的并发与顺序差异在这里才成立。
-- `vendor/README.md`：18 项本地加固清单。挑 3 项对照测试读一遍，就能看清"框架被 vendored 且可审计"到底意味着什么。
+- `vendor/README.md`：18 项本地加固清单。挑 3 项对照测试读一遍，就能看清“框架被 vendored 且可审计”到底意味着什么。
 
 ## 2.7 收尾
 

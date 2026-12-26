@@ -1,6 +1,6 @@
 # 4. Outbox 回复
 
-<p class="lead">域内 `reply` 决定「能否发、发什么 purpose」；**Outbox 适配器**是唯一写 receipt 的地方，把消息排进 Effects，再调用 Source 的 channel API。ack、answer、result、attention 都走这条链。</p>
+<p class="lead">域内 `reply` 决定“能否发、发什么 purpose”；**Outbox 适配器**是唯一写 receipt 的地方，把消息排进 Effects，再调用 Source 的 channel API。ack、answer、result、attention 都走这条链。</p>
 
 ## 在主线中的位置
 
@@ -27,7 +27,7 @@ Outbox id 常由 `ids.ts` 内容派生，如 `key('ack', triggerId)`，保证幂
 
 ## 为什么 Engine 不直接调 GitHub/飞书
 
-Source 插件各自实现 send；Registry 按 channel 路由。Engine 只认 **Outbox 端口**，适配器持有 Store 与 Registry，保证 **receipt 与 enqueue 同事务**，避免「域认为已 ack 但库中无 receipt」或反之。
+Source 插件各自实现 send；Registry 按 channel 路由。Engine 只认 **Outbox 端口**，适配器持有 Store 与 Registry，保证 **receipt 与 enqueue 同事务**，避免“域认为已 ack 但库中无 receipt”或反之。
 
 ## 涉及模块
 

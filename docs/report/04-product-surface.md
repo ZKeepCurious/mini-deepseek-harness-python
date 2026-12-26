@@ -2,14 +2,14 @@
 
 <p class="lead">Web、headless、SDK/ACP/hooks 等入口背后，用户看到的是 preset 模式、Trajectory、审批弹窗、plan/goal 与长会话压缩——这些都由同一条事件日志驱动，而不是第二份产品状态。本页按十个议题说明上游产品面如何设计，以及 mini 在哪一层复现。</p>
 
-!!! note "定位说明"
+!!! note “定位说明”
  本页内容全部可定位到上游源码或 docs；产品体验的归纳（如四种模式中文名）来自 `apps/cli/config/agent-presets/*/preset.yml` 的 description 字段直译，属上游真实存在。上游存在多处*命名换代*（如审批词汇、包路径），相关澄清见各议题。
 
 ## 议题 1：模式设计——四种 agent preset
 
 ### 1.1 产品体验
 
-`dsh --profile web` 启动后，用户在入口处可切换四种"模式"：**标准模式**、**PTC 模式**、**极简模式**、**创造模式**。**四个模式是四个独立组成的 agent**，各是一组工具目录 + 一套系统提示词 + 若干能力开关，会话内生效、互不影响。其中 **PTC = programmatic tool calls（程序化工具调用）**：模型写一段程序，在程序内通过宿主机提供的异步绑定（如 `await tools.add({...})`）组合多步操作（上游更名记录：`.agents/notes/archived/architecture/2026-08-25-rename-code-mode-to-ptc.md`，旧称 "Code Mode"）。
+`dsh --profile web` 启动后，用户在入口处可切换四种“模式”：**标准模式**、**PTC 模式**、**极简模式**、**创造模式**。**四个模式是四个独立组成的 agent**，各是一组工具目录 + 一套系统提示词 + 若干能力开关，会话内生效、互不影响。其中 **PTC = programmatic tool calls（程序化工具调用）**：模型写一段程序，在程序内通过宿主机提供的异步绑定（如 `await tools.add({...})`）组合多步操作（上游更名记录：`.agents/notes/archived/architecture/2026-08-25-rename-code-mode-to-ptc.md`，旧称 “Code Mode”）。
 
 | 模式 | preset 目录（roster） | 一句话差别 |
 |---|---|---|
@@ -24,20 +24,20 @@
 
 - **挂载点**：组合挂在 agent 作用域（scope）下，`ctx.agentPresets` 提供词汇表与文件系统发现（可信根 + 用户自建根）；
 - **roster 即目录列表**：预置名单就是 `apps/cli/config/agent-presets/` 的目录列举，不维护第二份清单（`preset/README.md`）；
-- **进程级设施留在 host plane**：注册表、跨会话服务是进程单例，属于 host 组合；preset 只携带"这一个 agent 贡献给它们的东西"。命名了进程级全局服务的行会在挂载时被拒绝，而不是与下一个会话冲突；
-- **realm 隔离**：service 行必须挂在带 `isolate` realm 的 group 内（`standard/agent.cordis.yml:11-18`），否则与根 realm 冲突——这就是"一个进程同时跑多个不同 preset 的 agent"的底层保障。
+- **进程级设施留在 host plane**：注册表、跨会话服务是进程单例，属于 host 组合；preset 只携带“这一个 agent 贡献给它们的东西”。命名了进程级全局服务的行会在挂载时被拒绝，而不是与下一个会话冲突；
+- **realm 隔离**：service 行必须挂在带 `isolate` realm 的 group 内（`standard/agent.cordis.yml:11-18`），否则与根 realm 冲突——这就是“一个进程同时跑多个不同 preset 的 agent”的底层保障。
 
 #### 标准模式组合要点（standard/agent.cordis.yml）
 
 - agent-plane 组成：`service agent-mt`（多回合 agent）+ `service agent`（普通）、goal、plan、compaction、subagent、skills 等；
 - **每进程只挂一次**（service 行在 scope 树上的位置决定），会话经 scope parentage 加入 agent 作用域；
-- plan 状态只写日志（不设服务），`exit_plan_mode` 是唯一退出路径；工具目录跨模式切换保持不变，为了**请求缓存稳定**（system prompt 不变，KV 缓存复用），这也是"plan 工具也要给"的深层原因（`standard/agent.cordis.yml:118 注释`）。
+- plan 状态只写日志（不设服务），`exit_plan_mode` 是唯一退出路径；工具目录跨模式切换保持不变，为了**请求缓存稳定**（system prompt 不变，KV 缓存复用），这也是“plan 工具也要给”的深层原因（`standard/agent.cordis.yml:118 注释`）。
 
 #### 极简模式组合要点（minimal/agent.cordis.yml:1-6）
 
 - persona 块 `complete: true`：系统提示即全部上下文（不注入运行时快照）；
 - `includeRuntimeContext: false`；无 compaction；
-- 工具目录：持久 `bash` + `str_replace_editor` 两个工具——演示"preset 可以只换工具集就得到全新产品形态"。
+- 工具目录：持久 `bash` + `str_replace_editor` 两个工具——演示“preset 可以只换工具集就得到全新产品形态”。
 
 ### 1.3 源码证据
 
@@ -85,7 +85,7 @@ flowchart TD
 | SDK 协议 | 官方 SDK | `packages/sdk/protocol` | Python/TS 官方客户端，全会话操控 |
 | hooks 桥接 | Claude Code / Codex hooks | `packages/hooks` | 把 harness 作为这些 IDE agent 的后端工具执行器 |
 
-<p class="mermaid-note">注：三协议入口的会话协议信封与事件序列一致（envelope/编号/消息模型），这是 mini 复现"JSON-RPC 最小子集"（见手册 [07 §7.6](../chapters/07-sdk.md#sec-7-6)）的约定依据。</p>
+<p class="mermaid-note">注：三协议入口的会话协议信封与事件序列一致（envelope/编号/消息模型），这是 mini 复现“JSON-RPC 最小子集”（见手册 [07 §7.6](../chapters/07-sdk.md#sec-7-6)）的约定依据。</p>
 
 ### 2.3 源码证据
 
@@ -95,7 +95,7 @@ flowchart TD
 
 ### 2.4 mini 对照
 
-mini 用同一套「组合 boot → surface 分裂」：`cli/` 承载 headless 与启动器选项；`web/` 发布与上游 gateway 对齐的 unary + `/api/remote.mux` + `$events`/`$events/result`；`protocol/` 承载 SDK/ACP/hooks 最小子集；`loader/` + `boot/` 承载组合树。字段级端点与帧语义以 [interface-wire.md](../interface-wire.md) 为准（与 `WebApi.ROUTES` 同步），模块归属见 [architecture.md](../architecture.md) 映射表。
+mini 用同一套“组合 boot → surface 分裂”：`cli/` 承载 headless 与启动器选项；`web/` 发布与上游 gateway 对齐的 unary + `/api/remote.mux` + `$events`/`$events/result`；`protocol/` 承载 SDK/ACP/hooks 最小子集；`loader/` + `boot/` 承载组合树。字段级端点与帧语义以 [interface-wire.md](../interface-wire.md) 为准（与 `WebApi.ROUTES` 同步），模块归属见 [architecture.md](../architecture.md) 映射表。
 
 | 面 | mini | 深读 |
 |---|---|---|
@@ -115,10 +115,10 @@ mini 用同一套「组合 boot → surface 分裂」：`cli/` 承载 headless �
 
 ### 3.1 产品体验
 
-Trajectory 是 **web 专属**的"Agent 的 DevTools"：一个按 turn 组织的可检查事件台账（`packages/client/ui-trajectory/README.md`）。它把原始事件流折叠成 User/Assistant/Tool/嵌套 Subtool 的记录，用户可：按时间线扫读（Overview 区域，四种投影模式、TTFT 两色标注）、展开任意记录看局部检查器（Summary/Payload/Timing/Input/Output）、全文搜索（浏览器内）、折叠展开。长会话呈虚拟化滚动：尾部打开、向上翻页加载更早记录。
+Trajectory 是 **web 专属**的“Agent 的 DevTools”：一个按 turn 组织的可检查事件台账（`packages/client/ui-trajectory/README.md`）。它把原始事件流折叠成 User/Assistant/Tool/嵌套 Subtool 的记录，用户可：按时间线扫读（Overview 区域，四种投影模式、TTFT 两色标注）、展开任意记录看局部检查器（Summary/Payload/Timing/Input/Output）、全文搜索（浏览器内）、折叠展开。长会话呈虚拟化滚动：尾部打开、向上翻页加载更早记录。
 
-!!! warning "澄清（重要）"
- Trajectory **不是独立数据系统**，也不是某种"session-timeline"包——全仓 grep 无该包。它就是同一份事件溯源日志在浏览器端的投影视图；`session-query`（议题 7）与它无数据关系。
+!!! warning “澄清（重要）”
+ Trajectory **不是独立数据系统**，也不是某种“session-timeline”包——全仓 grep 无该包。它就是同一份事件溯源日志在浏览器端的投影视图；`session-query`（议题 7）与它无数据关系。
 
 ### 3.2 实现
 
@@ -137,8 +137,8 @@ flowchart LR
 
 分页边界取 append-origin 消息边界，折叠窗口内不会出现半截消息。虚拟化只挂载可见行窗口（阈值 100 行、overscan 12），长会话向上翻页加载更早记录。
 
-- **折叠引擎是纯函数**：每个折叠定义由 `match/update/finalNode` 构成（trajectory-*-definition.ts），无副作用、可重入——这是"日志投影"而非"状态机"的本质；
-- **保留边界**：设计笔记明确拒绝"把日志拍平成裸记录流"——Turn/Step/Request 边界保留因果结构（.agents/notes/implemented/feature/2026-07-27-trajectory-inspection-ledger.md）；
+- **折叠引擎是纯函数**：每个折叠定义由 `match/update/finalNode` 构成（trajectory-*-definition.ts），无副作用、可重入——这是“日志投影”而非“状态机”的本质；
+- **保留边界**：设计笔记明确拒绝“把日志拍平成裸记录流”——Turn/Step/Request 边界保留因果结构（.agents/notes/implemented/feature/2026-07-27-trajectory-inspection-ledger.md）；
 - **Overview**：从同一折叠数据投影真实开始时间与耗时（TTFT 等），不是另一套采集；
 - **搜索**：浏览器内增量索引（trajectory-search-index.ts），随事件到达增量更新，不走 session-query；
 - **虚拟化**：只挂载可见行（阈值 100 行、overscan 12、DOM 上限 160，trajectory-virtualization.e2e.ts 固定该约定）；
@@ -205,11 +205,11 @@ Agent 接口定义于 `packages/core/agent/src/runtime-types.ts`：
 - **pre-step**：`agent/pre-step` 瀑布，决策 `{kind:'reject'}|{kind:'enter', messages}`（调用点 `core/agent-loop/src/agent.ts`）；reject → `turn/end {kind:'blocked'}`（agent.ts）。真实拒绝者：hooks-codex、hooks-claude-code（把 pre-tool/step 决策映射进来）、goal-round-driver（校验 goal 消息 reservation，见议题 8）；
 - **request**：`agent/request` 瀑布可在请求派生前改配置（含 compaction 的 request-error 恢复，见议题 9）；
 - **approval**：`tools/pre-execute` 瀑布返回 `{kind:'ask'}` 走审批（见议题 5）；
-- **inbox 日志语义**：被拒绝的 claimed 消息"既不丢弃也不重发"；取消时未派发的 tool call 补 `ABORTED_BEFORE_DISPATCH` 错误结果对。
+- **inbox 日志语义**：被拒绝的 claimed 消息“既不丢弃也不重发”；取消时未派发的 tool call 补 `ABORTED_BEFORE_DISPATCH` 错误结果对。
 
 #### 生命周期
 
-对外暴露 `idle | running` 两态（内部另有 maintenance）；`running` 是"驱动级排干区间"而非 turn 是否开着；quiescence = 无活跃 driver 且无 maintenance。`ctx.agents` 提供注册面：register/get/isOwnedBy/list/roots/create/resume/setFactory。
+对外暴露 `idle | running` 两态（内部另有 maintenance）；`running` 是“驱动级排干区间”而非 turn 是否开着；quiescence = 无活跃 driver 且无 maintenance。`ctx.agents` 提供注册面：register/get/isOwnedBy/list/roots/create/resume/setFactory。
 
 ### 4.3 源码证据
 
@@ -230,10 +230,10 @@ mini loop（`core/agent_loop/agent.py`）覆盖完整干预面：`followup` + in
 
 ### 5.1 产品体验
 
-当模型调用需要人类点头的操作（危险命令、写文件、删除等）时，web 面板弹出 **Reject / Allow once** 两个按钮（`packages/client/ui-approval/src/client/ApprovalPanel.tsx`）。**没有"永远允许"**：每次授权只作用于被询问的那一个动作，下一次调用必须重新 ask。无人值守时可用 `never` 策略确定性拒绝，或由 ACP 机器应答（只给一次性 allow-once/reject-once 两个选项）。
+当模型调用需要人类点头的操作（危险命令、写文件、删除等）时，web 面板弹出 **Reject / Allow once** 两个按钮（`packages/client/ui-approval/src/client/ApprovalPanel.tsx`）。**没有“永远允许”**：每次授权只作用于被询问的那一个动作，下一次调用必须重新 ask。无人值守时可用 `never` 策略确定性拒绝，或由 ACP 机器应答（只给一次性 allow-once/reject-once 两个选项）。
 
-!!! warning "词汇澄清"
- 现仓库词汇是 `ApprovalOutcome` / `ApprovalPolicy` / `PreToolDecision`，不存在 `PermissionStatus`、`approvalContext` 等旧符号；且"allowed-once 豁免下一次"不存在——`packages/interaction/user-approval/README.md` 已知限制明示无 allow-always、无记忆规则、无撤销、无授权存储（`README.md`）。
+!!! warning “词汇澄清”
+ 现仓库词汇是 `ApprovalOutcome` / `ApprovalPolicy` / `PreToolDecision`，不存在 `PermissionStatus`、`approvalContext` 等旧符号；且“allowed-once 豁免下一次”不存在——`packages/interaction/user-approval/README.md` 已知限制明示无 allow-always、无记忆规则、无撤销、无授权存储（`README.md`）。
 
 ### 5.2 实现
 
@@ -281,8 +281,8 @@ mini 的审批层：`ask/never` 两档、'never' 在派发前由服务自身确�
 
 在创造模式下，agent 可以**运行时给自己加新插件**：先 inspect 运行时（列表/查询/自身），define 一个新包（kind new），run 激活，stop/undefine 回收。示例 demo（`scripts/demo-cordis.mjs` + `examples/web-cordis/cordis.yml`，端口 3081）走完全程：define `pkg-1` → run → `invoke('double')` 返回 42。
 
-!!! warning "关键事实（修正预期）"
- 原 `packages/self-modification/` 已改名为 `packages/extensions/`。临时插件**只存进程内存，明确不写 cordis.yml、不写入磁盘、重启不恢复**（`tool-cordis/README.md`）——"agent 直接改配置"这条路径是设计上排除的。
+!!! warning “关键事实（修正预期）”
+ 原 `packages/self-modification/` 已改名为 `packages/extensions/`。临时插件**只存进程内存，明确不写 cordis.yml、不写入磁盘、重启不恢复**（`tool-cordis/README.md`）——“agent 直接改配置”这条路径是设计上排除的。
 
 ### 6.2 实现
 
@@ -379,7 +379,7 @@ mini 持久化层采用 JSONL + fail-closed + interrupted 修复，且 `sessions
 
 ### 8.1 产品体验
 
-**plan mode**：`/plan` 进入"先规划后动手"的软引导模式——模型先产出 markdown 计划，经人确认（Approve / Keep planning）后 `exit_plan_mode` 退出。它不锁任何工具，只是把一段指导文本加进每轮请求的 system prompt。**goal**：给 agent 立一个带验收标准的多轮目标，系统自动把目标变成一轮一轮的"goal round"消息喂回 agent，直到完成/暂停/超轮次。
+**plan mode**：`/plan` 进入“先规划后动手”的软引导模式——模型先产出 markdown 计划，经人确认（Approve / Keep planning）后 `exit_plan_mode` 退出。它不锁任何工具，只是把一段指导文本加进每轮请求的 system prompt。**goal**：给 agent 立一个带验收标准的多轮目标，系统自动把目标变成一轮一轮的“goal round”消息喂回 agent，直到完成/暂停/超轮次。
 
 ### 8.2 实现
 
@@ -391,12 +391,12 @@ plan 与 goal 都只靠会话日志恢复：plan 折叠 `plan/mode` 决定是否
 - **软指导**：激活时 `plan:policy` prompt section（order 50，index.ts）把部署配置的指导文本加入每个 model request；sandbox 模式与审批策略是独立强制限制，不读写 plan 状态；
 - **工具目录跨模式不变**：`exit_plan_mode` 在非激活时也保持注册（index.ts），进出 plan 只改 prompt 不改工具目录——请求缓存稳定（standard/agent.cordis.yml:118 注释原文）；
 - **写入路径**：`set` 时若 agent 空闲（无 open turn）立即 append；turn 打开中只记录 pending intent，等下一次**被接受的 in-turn pre-step** 追加（index.ts）——与 step 边界严格一致；
-- **退出审查**：`exit_plan_mode` 要求完整 markdown 计划，经 user-questions 弹"Plan review"（Approve / Keep planning）；批准 → pending 退出在下一 accepted pre-step 写入日志；Keep planning 是带用户反馈的失败调用（index.ts）。
+- **退出审查**：`exit_plan_mode` 要求完整 markdown 计划，经 user-questions 弹“Plan review”（Approve / Keep planning）；批准 → pending 退出在下一 accepted pre-step 写入日志；Keep planning 是带用户反馈的失败调用（index.ts）。
 
 #### goal（`packages/goal/`：goal + goal-round-driver + tool-goal + command-goal）
 
 - **事件**：durable 事件只有 `goal/change`（全快照或 clear 墓碑，version 1，domain.ts）+ 进程内通知 `goal/changed`；**不存在** `goal/claim` / `goal/round` 事件——round 只是消息 source 字段与快照计数（澄清）；
-- **goal round**：驱动器把"active 且 armed 且未超限"的 goal 变成顺序轮次——每条是 goal 来源的 user 消息（`source:{kind:'goal', goalId, revision, round}`），经 `agent.followup` 进 inbox，成为普通 FIFO turn（goal-round-driver/src/index.ts）；
+- **goal round**：驱动器把“active 且 armed 且未超限”的 goal 变成顺序轮次——每条是 goal 来源的 user 消息（`source:{kind:'goal', goalId, revision, round}`），经 `agent.followup` 进 inbox，成为普通 FIFO turn（goal-round-driver/src/index.ts）；
 - **pre-step 消费**：goal 消息**走 enter 而非 reject**；驱动器在 proposed messages 中认出 goal 来源，下游之前/之后各校验一次完整 reservation（active/armed、revision、round==roundsStarted+1、phase==claimed），校验失败才 reject（或下游 reject 时标记 blocked，code `prompt-rejected`）（index.ts）；
 - **容量与并发**：轮次上限 `maxGoalRounds` 超限自动 block（code `round-limit`，index.ts）；按 agent 串行化——同一时刻最多一个在飞 round（index.ts）；resume/fork 后需人授权重新 armed；预留前先 `ctx.sessions.flush` 检查点保证 goal/changed 持久义务（index.ts）。
 
@@ -441,7 +441,7 @@ wire 与折叠语义与上游一致：`plan/mode`、`goal/change`、goal 消息 
 | goal 服务 + 驱动 + 工具 | `miniharness/goal/` | [手册 09 §9.2](../chapters/09-agent-intervention.md)（干预 + goal round 消费）；`tests/test_goal*.py` |
 | 命令 | `miniharness/commands/`、`/plan`、`/goal` | 手册 11（动态扩展口旁及 plan 装配序） |
 
-登记简化（须在映射表核对）：plan scope 层叠未复现；goal 无 Typert remote、无 competingQueued、completionAuthority 近似为「当前 step 在 goal 轮次中」；工具 canonical 值与 `Tool.render` 分离（plan/goal 三工具同上游 JSON 契约）。
+登记简化（须在映射表核对）：plan scope 层叠未复现；goal 无 Typert remote、无 competingQueued、completionAuthority 近似为“当前 step 在 goal 轮次中”；工具 canonical 值与 `Tool.render` 分离（plan/goal 三工具同上游 JSON 契约）。
 
 ### Mini trace（议题 8）
 
@@ -565,15 +565,15 @@ skills 家族由四个包组成，职责分得很清楚：
 - **`dsh-skill`**（Service Definition）：只提供 `ctx.skills` 注册表与渲染原语，不实现任何具体 skill；
 - **`dsh-skill-filesystem`**（Provider）：把本地目录变成 skill 源，注册进 `ctx.skills`；
 - **`dsh-tool-skill`**（Consumer）：目录消息 + `skill` 工具 + `/名字` 手势，模型/用户面对的消费端；
-- **`dsh-skill-badge`**（Provider）：一个内置的"dsh 徽章"skill，示范 source `'bundled'`（rank 600）。
+- **`dsh-skill-badge`**（Provider）：一个内置的“dsh 徽章”skill，示范 source `'bundled'`（rank 600）。
 
 #### 分层注册表（`packages/skill/skill/src/index.ts`）
 
-`ctx.skills` 与 `ctx.tools` 同构：一个 global 层 + 每条 scope 链一层，按"离调用会话最近优先"合并，同名冲突由最近层胜出（index.ts）。provider 注册进调用方所在的层（host 组合挂的插件进 global，preset 挂的进 preset 层）。`SkillSource` 七桶：`project-dsh` / `project-agents` / `runtime` / `user-dsh` / `user-agents` / `custom` / `bundled`（+ 字符串扩张），`skill` 名字必须是 kebab-case 小写（`^[a-z0-9]+(?:-[a-z0-9]+)*$`，index.ts）。
+`ctx.skills` 与 `ctx.tools` 同构：一个 global 层 + 每条 scope 链一层，按“离调用会话最近优先”合并，同名冲突由最近层胜出（index.ts）。provider 注册进调用方所在的层（host 组合挂的插件进 global，preset 挂的进 preset 层）。`SkillSource` 七桶：`project-dsh` / `project-agents` / `runtime` / `user-dsh` / `user-agents` / `custom` / `bundled`（+ 字符串扩张），`skill` 名字必须是 kebab-case 小写（`^[a-z0-9]+(?:-[a-z0-9]+)*$`，index.ts）。
 
 三个观察接口（这是 skills 能力扩展口的核心约定）：
 
-1. `list`：每个 provider 的候选摘要，**期望是一个"完整发现"的数组**，而不是增量补丁；
+1. `list`：每个 provider 的候选摘要，**期望是一个“完整发现”的数组**，而不是增量补丁；
 2. `snapshot`：`{skills, complete}`，complete 为 true 才缓存复用；collect 期间 revision 变动且重试一次（MAX_COLLECT_ATTEMPTS=2）仍不稳定 → 返回 incomplete 且不缓存（index.ts）；
 3. `get(name)`：全文，不缓存正文（每次重新从 provider 取），所以**正文变更无需版本号/hash/失效通知**。
 
@@ -597,7 +597,7 @@ provider 返回的候选必须通过严格校验（name 合法、description 是
 </skill_content>
 ```
 
-XML 转义（escapeText/escapeAttr，index.ts），资源指引按 provider 类型四种形态：managed（"Resources ... managed by provider"）、directory（"Base directory for this skill: <path>"）、URL、opaque。
+XML 转义（escapeText/escapeAttr，index.ts），资源指引按 provider 类型四种形态：managed（“Resources ... managed by provider”）、directory（“Base directory for this skill: <path>”）、URL、opaque。
 
 #### 文件系统 provider（`packages/skill/skill-filesystem/src/index.ts`）
 
@@ -613,7 +613,7 @@ XML 转义（escapeText/escapeAttr，index.ts），资源指引按 provider 类�
 - **pre-step 目录**：每个 eligible pre-step 调 `ctx.skills.snapshot`（index.ts）；首次非空且 `skill` 工具可见 → 向 enter 决策注入 durable user 消息（`<system-reminder>` 目录模板，index.ts）；
 - **digest 判变**：目录消息带 `skill-catalog` source（catalog form，`{entries, update?}`），entries 的 sha256 作为 digest 基准（index.ts）；成员/描述/可见性变化 → append 一条完整替换目录；删光 → 空目录显式退役旧名字（tombstone）；
 - **incomplete 不发**：snapshot 不完整 → 本 pre-step 不发，保留 last-good 目录（index.ts）；
-- **工具可见性参与 digest**：`skill` 工具被限制/被同名 scoped 影子覆盖时目录整体省略——身份比较用"本插件注册的定义"而不是按名查找（README:15），保证全局挂载与 per-agent 挂载行为一致；
+- **工具可见性参与 digest**：`skill` 工具被限制/被同名 scoped 影子覆盖时目录整体省略——身份比较用“本插件注册的定义”而不是按名查找（README:15），保证全局挂载与 per-agent 挂载行为一致；
 - **`/名字` 手势**：SKILL_GESTURE 正则只扫 claimed user 消息（index.ts, 177-204），命中可 user 调用的 skill 则 `get` 全文渲染为 user instructions 注入（`skill-invocation` source），同一步内重复手势只注入一次；未知或 user 禁用的名字保持普通文本；
 - **`skill` 工具**：`name` 参数 kebab 校验；错误三态严格区分：`Error: invalid skill name "<name>"` / `Error: skill "<name>" is unknown or no longer available` / `Error: skill "<name>" is not available for model invocation`（index.ts）。
 
@@ -636,7 +636,7 @@ XML 转义（escapeText/escapeAttr，index.ts），资源指引按 provider 类�
 
 mini 的 skills 实现（`miniharness/skills/`，L2 编排层；装配在 demo/headless/ACP/SDK 入口）对应上四包如下：
 
-- `registry.py` —— `SkillRegistry`（`ctx.skills` 服务）：global + scope 链分层注册、`list`/`snapshot`/`get` 三接口、候选校验 fail fast、incomplete 不缓存 + revision 抖动重试一次、collect 缓存按 (cwd, scope 链, revision) 键控 LRU、`invalidate_cache`（revision++ + 清缓存 + `skills/change` 事件，监听器异常容错）、`get` 定义名不符 → 精确失效该 provider 条目；`renderSkillContent`/escapeText/escapeAttr、digest 均逐字一致。register_provider 同时接受"create 工厂返回 dict 或对象"两种形态。
+- `registry.py` —— `SkillRegistry`（`ctx.skills` 服务）：global + scope 链分层注册、`list`/`snapshot`/`get` 三接口、候选校验 fail fast、incomplete 不缓存 + revision 抖动重试一次、collect 缓存按 (cwd, scope 链, revision) 键控 LRU、`invalidate_cache`（revision++ + 清缓存 + `skills/change` 事件，监听器异常容错）、`get` 定义名不符 → 精确失效该 provider 条目；`renderSkillContent`/escapeText/escapeAttr、digest 均逐字一致。register_provider 同时接受“create 工厂返回 dict 或对象”两种形态。
 - `filesystem.py` —— `FileSystemSkillProvider`：六类根（project-dsh 100 / project-agents 200 / custom 300 / user-dsh 400 / user-agents 500 / bundled 600，同根 rank 一致靠 providerOrder+localOrder 决胜）、目录 bundle `<name>/SKILL.md` + 扁平 `<name>.md`、`find_project_root`（向上找 `.git`）、user-dsh 根跳过 `.system`；frontmatter 经 pyyaml（硬依赖 `safe_load`）；camelCase 旧键或非法布尔 → fail-closed 丢弃 + warn；`get` 每次重读文件取正文。
 - `tool_skill.py` —— 消费端：pre-step 目录注入（首次非空且 `skill` 工具可见 → durable user 消息）、digest 判变（成员/描述/可见性变化 → 完整替换目录）、空目录退役 tombstone、incomplete 不发、工具可见性参与 digest（身份比较用本插件注册的定义）、`skill` 工具（错误三态逐字）、`/名字` 手势（skill-invocation source、去重保序、未知/user 禁用名保持普通文本）；手势 listener 先注册、catalog 后注册（waterfall 顺序保证目录在前、手势离答案最近）。
 - 装配：`install_skills(ctx)`（幂等；创建注册表 + 挂 filesystem provider + 两个 pre-step listener），`register_skill_tools(reg, registry)` 把 `skill` 工具注册进现有 ToolRegistry；demo/headless/ACP/SDK 均已接线，standard preset 的 tools 列表保留 `"skills"` 与实现一致。
@@ -647,7 +647,7 @@ mini 与上游的差异：
 - **badge 为 opt-in bundled provider**：`skills/badge.py` 实现内置 `dsh-badge`，需经 `install_badge_skill(ctx)` 显式装配，`install_skills(ctx)` 不自动装（`skills/__init__.py`）；
 - **无 `ctx.fs` 服务适配**（直接 os 读取）；lookup cwd 读 `session.meta['cwd']`（同上游 `session.header.cwd`）；
 - **execute 直接返回渲染文本**（无 canonical value + native renderer 分离，`skills/tool_skill.py`）；工具错误前缀统一 `Error: `（同上游 toolErrorResult）；
-- 目录注入为每个会话增加 durable 消息，与 `skill` 工具的可见性联动（digest 含工具可见性）一致，不存在"目录与工具不一致"的偏差。
+- 目录注入为每个会话增加 durable 消息，与 `skill` 工具的可见性联动（digest 含工具可见性）一致，不存在“目录与工具不一致”的偏差。
 
 ### Mini trace（议题 10）
 

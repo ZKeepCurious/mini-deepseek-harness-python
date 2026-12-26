@@ -21,7 +21,7 @@
 
 ## B 线译文粒度 {#sec-translation-granularity}
 
-读者在 nav 里看到的「论文卷 / Prototype 译文」并不都是同一深度的 inline 全文。下表说明本目录页与旁路 upstream 的关系；**系统解读与架构图只在** [design-abstract.md](design-abstract.md)，延伸页供逐句核对与查定义。
+读者在 nav 里看到的“论文卷 / Prototype 译文”并不都是同一深度的 inline 全文。下表说明本目录页与旁路 upstream 的关系；**系统解读与架构图只在** [design-abstract.md](design-abstract.md)，延伸页供逐句核对与查定义。
 
 | 页面 | 本目录内容 | 完整英文以谁为准 |
 |------|------------|------------------|

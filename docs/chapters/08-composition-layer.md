@@ -9,28 +9,28 @@
 
 ## 8.1 这一章要做什么
 
-前几章的内核只回答"一个 agent 怎么跑"。dsh 的现实是：
+前几章的内核只回答“一个 agent 怎么跑”。dsh 的现实是：
 
 - 一个进程要同时服务标准模式、极简模式等多个 agent，它们**工具目录不同、prompt 不同、还能各跑各的**；
 - 工具的实现（bash、文件系统、web 搜索）是**进程级单例**，不应该每个会话复制一份；
-- 所以要把"有什么实现"（host plane）和"这个会话用哪些"（preset）**分层**。
+- 所以要把“有什么实现”（host plane）和“这个会话用哪些”（preset）**分层**。
 
 这一章读组合层的两件事：把 YAML 变成活的插件树（loader），和把一个进程里各 agent 用哪些工具与 prompt 定下来（preset roster）。
 
 ## 8.2 上游设计：三层归属与 roster
 
-上游在 alpha.1 到基线 rc.2 之间改过 preset 的组织方式。alpha.1 用「目录发现」：roster 就是 `apps/cli/config/agent-presets/` 下的目录列表。
+上游在 alpha.1 到基线 rc.2 之间改过 preset 的组织方式。alpha.1 用“目录发现”：roster 就是 `apps/cli/config/agent-presets/` 下的目录列表。
 
-rc.2 改成「声明式注册」：`packages/preset/agent-preset-registry` 的 registry 显式声明不扫描目录、不接受 preset 路径，新增 preset 是往 profile 里插一条 `@deepseek-ai/dsh-agent-preset` 行（`agent-preset-registry/README.md`）。
+rc.2 改成“声明式注册”：`packages/preset/agent-preset-registry` 的 registry 显式声明不扫描目录、不接受 preset 路径，新增 preset 是往 profile 里插一条 `@deepseek-ai/dsh-agent-preset` 行（`agent-preset-registry/README.md`）。
 
 mini 复现的是 alpha.1 的目录发现 roster（`miniharness/preset/presets.py`），因为 mini 的 preset 数据目录就是这个形态。两种形态共享的语义是：一个 preset 是一棵挂在 agent 作用域下的小组合树；跨会话设施留在 host；会话一旦开始就锁定选择。
 
 ### 8.2.1 组合树的三层归属
 
-`agent.cordis.yml` 是 YAML 形式的 Cordis 组合描述，最终由 **loader** 结算成内存里的插件树。归属的判据是"这个插件属于进程还是属于某个 agent"：
+`agent.cordis.yml` 是 YAML 形式的 Cordis 组合描述，最终由 **loader** 结算成内存里的插件树。归属的判据是“这个插件属于进程还是属于某个 agent”：
 
 - 跨会话设施（webserver、注册表、存储）是进程单例，留在 host 组合；
-- preset 只携带"这一个 agent 贡献给它们的东西"（工具选择、prompt、skills）。
+- preset 只携带“这一个 agent 贡献给它们的东西”（工具选择、prompt、skills）。
 
 这条规则的执行处是挂载审计（`agent-preset-registry/src/mount.ts` 的 `leakedServices`）：被挂载的子树如果把服务发布进了 root realm（没放进 `isolate` realm），就算泄漏，挂载被拒绝。
 
@@ -58,7 +58,7 @@ flowchart TD
 
 loader 的 include 展开由 `@deepseek-ai/cordis-plugin-include` 实现（`packages/boot/app-boot/src/index.ts` 安装 `mountRootInclude`）。它做的核心事可压缩成三条：
 
-1. **include 展开**：组合里 `include: 'file.yml'` 的行先被替换成目标文件的内容（递归），这是"一个 preset 引用共享片段"的做法；
+1. **include 展开**：组合里 `include: 'file.yml'` 的行先被替换成目标文件的内容（递归），这是“一个 preset 引用共享片段”的做法；
 2. **插件加载**：每条 entry 的 `plugin` 字段导入真实模块，取回 `inject`/`apply` 元数据（插件声明里的 `provides` 字段已废除——服务在 apply 期动态登记，与 §8.3.2 的 `Preset.provides` 不是一回事）；
 3. **结算**：把整棵树交给插件管理器，按依赖激活——这正是 mini 第 2 章 `RegistryService` 做的事（`miniharness/core/scope.py`），只是上游还有 scope/fiber/carrier 的完整实现。
 
@@ -66,7 +66,7 @@ loader 的 include 展开由 `@deepseek-ai/cordis-plugin-include` 实现（`pack
 
 ### 8.2.3 preset roster：名单从哪里来
 
-alpha.1 的四种出厂 preset（`apps/cli/config/agent-presets/{standard,code,minimal,cordis}/`）名单不维护在代码里：预置名单就是那个目录的列举，目录里有什么就是什么，避免"代码里的名单"与"磁盘上的目录"两处漂移。rc.2 换成声明式后，名单来自 profile 里显式声明的 `@deepseek-ai/dsh-agent-preset` 行，registry 不再扫目录。
+alpha.1 的四种出厂 preset（`apps/cli/config/agent-presets/{standard,code,minimal,cordis}/`）名单不维护在代码里：预置名单就是那个目录的列举，目录里有什么就是什么，避免“代码里的名单”与“磁盘上的目录”两处漂移。rc.2 换成声明式后，名单来自 profile 里显式声明的 `@deepseek-ai/dsh-agent-preset` 行，registry 不再扫目录。
 
 模式差异（前面报告 04 页议题 1 有完整版，这里只提组合视角）：
 
@@ -187,7 +187,7 @@ class PresetRoster:
 
 ### 8.3.4 挂载：只在 agent 作用域开视图
 
-`Preset.mount` 是把"host 实现"与"会话选择"粘起来的关键，四条不变量逐条执行：
+`Preset.mount` 是把“host 实现”与“会话选择”粘起来的关键，四条不变量逐条执行：
 
 ```python
 def mount(self, ctx, agent_scope, host_tools) -> ToolRegistry:
@@ -219,7 +219,7 @@ def mount(self, ctx, agent_scope, host_tools) -> ToolRegistry:
 - **broken 先拒**：发现期标了 `broken` 的行在挂载期直接抛 `PresetMountError`，不让坏组合进入会话；
 - **不造实现**：工具本体留在 host 的 `ToolRegistry`，preset 只把引用注册到 agent 作用域（`register(tool, scope=agent_scope)`，复用第 3 章的作用域化注册表）；
 - **host 缺工具 → fail loud**：preset 声明了 host 没有的东西，就是组合坏了，立刻报错；
-- **进程级冲突 → 拒绝挂载**：preset 声明 `provides` 命中 host 已有服务时拒绝——这就是上游"命名进程级全局服务的行在挂载时被拒绝"的 mini 版；
+- **进程级冲突 → 拒绝挂载**：preset 声明 `provides` 命中 host 已有服务时拒绝——这就是上游“命名进程级全局服务的行在挂载时被拒绝”的 mini 版；
 - **无作用域上下文 → 拒绝挂载**：直接挂进 root 会把工具漏进每个 agent（对齐上游 `mount.ts` 的作用域审计）。
 
 ### 8.3.5 与 loop 对接
@@ -250,7 +250,7 @@ loop = AgentLoop(session, adapter, view, ctx,
 
 ## 8.5 检查点
 
-1. 说出组合树三层归属，并解释"进程级服务挂载时被拒绝"为什么比"下个会话撞车"好。
+1. 说出组合树三层归属，并解释“进程级服务挂载时被拒绝”为什么比“下个会话撞车”好。
 2. 给 `PresetRoster` 新增一个 preset 目录，`ids` 自动包含它（一行代码不改）。
 3. 手动构造一个 `provides` 与 host 冲突的 preset，观察挂载被拒绝且 host 服务未被覆盖。
 4. 说出 mini 相对上游的载体简化（YAML→JSON）与语义一致（组合选择语义不变）。

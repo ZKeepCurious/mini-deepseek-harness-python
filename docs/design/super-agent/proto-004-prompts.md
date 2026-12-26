@@ -2,10 +2,10 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/004-prompts.md`。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     信道带宽与 Router 出口见 [设计抽象 §5](design-abstract.md#sec-5-interaction)。
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 004 Prompts
 
@@ -104,7 +104,7 @@
     - Sessions read the latest version on every model request, including later steps in the same turn. Saving does not restart, cancel or wake a Session. The host records the revisions each Session used; an Executor can read any revision it worked under.
     - The deployment sets a total size limit, including overrides. Validation refuses unknown keys, reserved built-in skill names, unknown override parts and missing template placeholders. It never silently truncates text. An override identical to the default is removed so the part follows future defaults.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     本文说明 agent 读什么、团队可改什么、以及改动何时生效。建立在 [000 哲学](proto-000-philosophy.md) 至 [003 执行](proto-003-execution.md) 之上。Prompt 正文用英文撰写。
 

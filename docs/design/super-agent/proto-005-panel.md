@@ -2,10 +2,10 @@
 
 <p class="lead">对照 `dsh-superagent-prototype/docs/005-panel.md`。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     注意力与面板原则见 [设计抽象 §5](design-abstract.md#sec-5-interaction)。
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     # 005 Panel
 
@@ -66,7 +66,7 @@
     6. **Quiet by default.** Healthy states take no extra space. Problems must be actionable; a one-off network error is not enough. Rows needing a person offer their action directly. Keep page explanations to one sentence and put further detail in the (?) tooltip. Destructive actions require confirmation.
     7. **Consistent controls.** Use DeepSeek Harness design tokens and control behavior. The same information should look the same throughout the panel. Each settings block has one save bar, visible only while changes exist, a save runs or a save fails.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     在 DeepSeek Harness Web 侧栏打开 **Superagent** 以监督 agent。面板优先展示需要人处理的工作，其次是系统健康与历史。本文建立在 [000 哲学](proto-000-philosophy.md) 至 [004 提示](proto-004-prompts.md) 之上。
 

@@ -2,12 +2,12 @@
 
 <p class="lead">对应论文第 3 节：Trigger、Fast/Slow Path、Thread 订阅直送、Inline/Spill、Chain of Recall、推测执行。</p>
 
-!!! info "延伸材料"
+!!! info “延伸材料”
     系统解读见 [设计抽象 §4](design-abstract.md#sec-4-events)。本节保留原文与译文。
 
 ## 3. Event-Driven Operation
 
-!!! note "原文（English）"
+!!! note “原文（English）”
 
     For a Super-agent to be proactive, we first need to change what drives it. The main inputs driving the agent are no longer prompts typed by humans one at a time into a Session, but semistructured events from its environment. In a Super-agent, environmental events such as group chat messages, email and calendar reminders, code review comments, and CI results are called Triggers. By listening for and responding to Triggers, the agent no longer has to wait passively for a human instruction before executing once, as it would in the single-Session model.
 
@@ -15,11 +15,11 @@
 
     ### 3.1 Event Filtering
 
-    Once connected to real group chats and code platforms, the environmental event stream has a pronounced "high noise, low action rate" character: the vast majority of everyday messages do not require the agent to intervene. Calling a large model to assess every event from scratch would make both latency and compute costs difficult to sustain. Drawing on the Fast Path / Slow Path concept from computer systems, large-model inference can be treated as a flexible but expensive Slow Path. Encoding well-understood, stable, frequent decisions in deterministic code provides a low-latency, low-cost Fast Path.
+    Once connected to real group chats and code platforms, the environmental event stream has a pronounced “high noise, low action rate” character: the vast majority of everyday messages do not require the agent to intervene. Calling a large model to assess every event from scratch would make both latency and compute costs difficult to sustain. Drawing on the Fast Path / Slow Path concept from computer systems, large-model inference can be treated as a flexible but expensive Slow Path. Encoding well-understood, stable, frequent decisions in deterministic code provides a low-latency, low-cost Fast Path.
 
     The first step after events enter the system is therefore filtering. The goal is to remove noise using deterministic policies before invoking a large model, sending only candidate events that require semantic understanding to the model for judgment. We use a two-stage filtering mechanism combining programmatic policies with a large model:
 
-    - Programmatic policies—the Fast Path: Code performs quick admission checks against deterministic conditions such as event source, group scope, and user or bot allowlists. For example, different sources can be configured to "respond only to explicit requests," "consider as candidate events," or "ignore directly," filtering out most irrelevant messages before the model is invoked.
+    - Programmatic policies—the Fast Path: Code performs quick admission checks against deterministic conditions such as event source, group scope, and user or bot allowlists. For example, different sources can be configured to “respond only to explicit requests,” “consider as candidate events,” or “ignore directly,” filtering out most irrelevant messages before the model is invoked.
     - Semantic policies—the Slow Path: Candidate events admitted by the programmatic layer go to the LLM, which decides whether to act based on policies written in prompts and on context. The semantic layer also serves as a natural-language extension point for humans, making it easy to enable, disable, or add policies through prompts, as shown below.
 
     ### 3.2 Event Routing
@@ -57,17 +57,17 @@
 
     Drawing on speculative execution in computer systems, an agent can act in the background based on environmental signals before it is certain that the result will be used. It spends additional background compute to reduce human waiting time and intervention. If the result is valuable, it delivers it; otherwise, it discards it.
 
-    For a personal assistant, receiving a meeting invitation email or a to-do message could trigger background checks for calendar conflicts, collection of relevant background information, and preparation of a reply draft. Once the user reviews it, they can confirm and send it immediately. The same applies to collaborative development. For example, we configured a "silently reproduce and fix" policy in our company's internal DeepSeek Harness user group. When someone reports a problem or discusses a proposed change, the agent first attempts reproduction and looks for a fix in the background. It delivers the result only after confirming the problem and finding a simple fix; otherwise, it remains quiet throughout.
+    For a personal assistant, receiving a meeting invitation email or a to-do message could trigger background checks for calendar conflicts, collection of relevant background information, and preparation of a reply draft. Once the user reviews it, they can confirm and send it immediately. The same applies to collaborative development. For example, we configured a “silently reproduce and fix” policy in our company's internal DeepSeek Harness user group. When someone reports a problem or discusses a proposed change, the agent first attempts reproduction and looks for a fix in the background. It delivers the result only after confirming the problem and finding a simple fix; otherwise, it remains quiet throughout.
 
-!!! quote "译文（中文）"
+!!! quote “译文（中文）”
 
     要让 Super-agent 具备主动性，首先要改变驱动方式：主要输入不再是人类逐条敲进 Session 的 prompt，而是来自环境的半结构化事件。群聊消息、邮件与日历提醒、代码评审评论、CI 结果等环境事件称为 **Trigger（触发）**。监听并响应 Trigger 后，agent 不必像单 Session 模型那样被动等待人类指令才执行一次。
 
     沿事件从到达到处理的生命周期，依次讨论四个问题：用代码与模型结合的两阶段策略过滤大量噪声（3.1）；通过订阅与直送将事件路由到 Worker（3.2）；用 Inline（内联）与 Spill（外溢）及 Chain of Recall（召回链）注入高密度上下文并按需检索（3.3）；用推测执行在不确定结果是否被使用前先在后台行动（3.4）。
 
-    **3.1 事件过滤** — 接入真实群聊与代码平台后，事件流呈「高噪声、低行动率」：绝大多数日常消息不需要 agent 干预。每条事件都从头调用大模型评估，延迟与算力成本都难以持续。借鉴计算机系统的 Fast Path / Slow Path：大模型推理是灵活但昂贵的 **Slow Path**；把已理解、稳定、频繁的判定写成确定性代码，即低延迟低成本的 **Fast Path**。
+    **3.1 事件过滤** — 接入真实群聊与代码平台后，事件流呈“高噪声、低行动率”：绝大多数日常消息不需要 agent 干预。每条事件都从头调用大模型评估，延迟与算力成本都难以持续。借鉴计算机系统的 Fast Path / Slow Path：大模型推理是灵活但昂贵的 **Slow Path**；把已理解、稳定、频繁的判定写成确定性代码，即低延迟低成本的 **Fast Path**。
 
-    事件进入系统后先过滤：在调用大模型前用确定性策略去噪，仅把需要语义理解的候选事件交给模型。两阶段机制为：程序化策略（Fast Path）——按事件来源、群范围、用户/机器人白名单等做快速准入，可配置「仅响应显式请求」「视为候选」「直接忽略」等；语义策略（Slow Path）——准入后的候选由 LLM 结合 prompt 策略与上下文决定是否行动，并作为人类用自然语言扩展策略的扩展点。
+    事件进入系统后先过滤：在调用大模型前用确定性策略去噪，仅把需要语义理解的候选事件交给模型。两阶段机制为：程序化策略（Fast Path）——按事件来源、群范围、用户/机器人白名单等做快速准入，可配置“仅响应显式请求”“视为候选”“直接忽略”等；语义策略（Slow Path）——准入后的候选由 LLM 结合 prompt 策略与上下文决定是否行动，并作为人类用自然语言扩展策略的扩展点。
 
     **3.2 事件路由** — 第 2 节的全局 Router 维护跨信道连续；若已分派任务的每条后续事件仍经 Router 转发，全局节点负载过高、响应变慢。路由同样分 Fast/Slow：Router 只负责**启动新任务**与**跨任务协调**；归属建立后，后续事件由**代码直送**对应 Worker Session，不再经 Router 工具转发。
 
@@ -87,4 +87,4 @@
 
     **3.4 提前行动** — 借鉴**推测执行**：在不确定结果是否会被使用前，根据环境信号在后台行动，用额外后台算力换更少人类等待；结果有价值则交付，否则丢弃。
 
-    个人助手可在收到会议邀请或待办时后台查日历冲突、收集背景、起草回复；协作开发中可配置「静默复现并修复」——有人报问题或讨论改动时先在后台尝试复现与找简单修复，确认问题且找到简单修复才交付，否则全程安静。
+    个人助手可在收到会议邀请或待办时后台查日历冲突、收集背景、起草回复；协作开发中可配置“静默复现并修复”——有人报问题或讨论改动时先在后台尝试复现与找简单修复，确认问题且找到简单修复才交付，否则全程安静。
