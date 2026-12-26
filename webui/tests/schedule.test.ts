@@ -4,10 +4,13 @@ import {
   scheduleKindLabel,
   scheduleRecordOf,
   sortSchedules,
-  scheduleDeleteSucceeded,
+  scheduleEditDeleteSucceeded,
   parseScheduleHistory,
   parseScheduleCatalog,
-  scheduleUpdateSucceeded,
+  scheduleEditUpdateSucceeded,
+  scheduleTargetLabel,
+  scheduleTargetDraftFromWire,
+  scheduleTargetWireFromDraft,
 } from "../src/wire/schedule";
 
 describe("schedule wire", () => {
@@ -43,8 +46,8 @@ describe("schedule wire", () => {
   });
 
   it("detects delete outcomes", () => {
-    expect(scheduleDeleteSucceeded({ id: "x", deleted: true })).toBe(true);
-    expect(scheduleDeleteSucceeded({ id: "x", deleted: false, code: "schedule_not_found" })).toBe(false);
+    expect(scheduleEditDeleteSucceeded({ id: "x", deleted: true })).toBe(true);
+    expect(scheduleEditDeleteSucceeded({ id: "x", deleted: false, code: "schedule_not_found" })).toBe(false);
   });
 
   it("parses history deliveries", () => {
@@ -71,7 +74,43 @@ describe("schedule wire", () => {
   });
 
   it("detects update outcomes", () => {
-    expect(scheduleUpdateSucceeded({ id: "x", updated: true })).toBe(true);
-    expect(scheduleUpdateSucceeded({ id: "x", updated: false, code: "schedule_conflict" })).toBe(false);
+    expect(scheduleEditUpdateSucceeded({ id: "x", title: "t" })).toBe(true);
+    expect(scheduleEditUpdateSucceeded({ id: "x", code: "schedule_conflict" })).toBe(false);
+  });
+
+  it("labels schedule delivery targets", () => {
+    expect(
+      scheduleTargetLabel({
+        kind: "new",
+        create: { destination: { kind: "workspace", workspaceId: "ws-1" } },
+      }),
+    ).toBe("投递：工作区 ws-1");
+    expect(scheduleTargetLabel({ kind: "session", sessionId: "s1" })).toBe(
+      "投递：会话 s1",
+    );
+    expect(
+      scheduleRecordOf({
+        id: "sch-3",
+        kind: "at",
+        title: "T",
+        prompt: "P",
+        scheduledAt: "2026-09-16T15:00:00.120Z",
+        target: { kind: "new", create: { cwd: "/tmp/p" } },
+      })?.target?.kind,
+    ).toBe("new");
+  });
+
+  it("round-trips schedule target drafts for update", () => {
+    const draft = scheduleTargetDraftFromWire(
+      { kind: "new", create: { destination: { kind: "workspace", workspaceId: "ws-9" } } },
+      "fallback",
+    );
+    expect(draft).toEqual({ mode: "workspace", workspaceId: "ws-9" });
+    expect(scheduleTargetWireFromDraft(draft)).toEqual({
+      kind: "new_once",
+      create: { destination: { kind: "workspace", workspaceId: "ws-9" } },
+    });
+    const sessionDraft = scheduleTargetDraftFromWire({ kind: "session", sessionId: "s1" }, "fb");
+    expect(scheduleTargetWireFromDraft(sessionDraft)).toEqual({ kind: "session", sessionId: "s1" });
   });
 });

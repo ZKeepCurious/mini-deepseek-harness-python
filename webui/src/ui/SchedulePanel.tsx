@@ -1,6 +1,13 @@
 import { useState } from "react";
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleRecord } from "../wire/schedule";
-import { formatScheduleInstant, scheduleKindLabel } from "../wire/schedule";
+import {
+  formatScheduleInstant,
+  scheduleKindLabel,
+  scheduleTargetDraftFromWire,
+  scheduleTargetLabel,
+  scheduleTargetWireFromDraft,
+  type ScheduleTargetDraft,
+} from "../wire/schedule";
 
 type PanelScope = "session" | "catalog";
 
@@ -18,7 +25,7 @@ interface Props {
   onUpdate: (
     id: string,
     expected: ScheduleRecord,
-    patch: { title?: string; prompt?: string },
+    patch: { title?: string; prompt?: string; target?: ScheduleRecord["target"] },
     sessionIdOverride?: string,
   ) => void;
   onLoadHistory: (scheduleId: string, sessionIdOverride?: string) => Promise<ScheduleDeliveryRecord[]>;
@@ -45,6 +52,7 @@ export function SchedulePanel({
     sessionId: string;
     title: string;
     prompt: string;
+    targetDraft: ScheduleTargetDraft;
     expected: ScheduleRecord;
   } | null>(null);
 
@@ -102,6 +110,7 @@ export function SchedulePanel({
           const historyKey = `${ownerSession}:${record.id}`;
           const deliveries = history[historyKey];
           const isEditing = editing?.id === record.id && editing.sessionId === ownerSession;
+          const targetLabel = scheduleTargetLabel(record.target);
           return (
             <div className="schedule-row" key={historyKey}>
               <div className="schedule-main">
@@ -128,6 +137,65 @@ export function SchedulePanel({
                         }
                       />
                     </label>
+                    <label className="schedule-edit-field">
+                      投递目标
+                      <select
+                        className="input"
+                        value={editing.targetDraft.mode}
+                        onChange={(event) => {
+                          const mode = event.target.value as ScheduleTargetDraft["mode"];
+                          let targetDraft: ScheduleTargetDraft;
+                          if (mode === "session") {
+                            targetDraft = { mode, sessionId: editing.sessionId };
+                          } else if (mode === "workspace") {
+                            targetDraft = { mode, workspaceId: "" };
+                          } else if (mode === "directory") {
+                            targetDraft = { mode, cwd: "" };
+                          } else {
+                            targetDraft = { mode: "default" };
+                          }
+                          setEditing({ ...editing, targetDraft });
+                        }}
+                      >
+                        <option value="session">当前绑定会话</option>
+                        <option value="workspace">新建到工作区</option>
+                        <option value="directory">新建到目录</option>
+                        <option value="default">新建到默认目录</option>
+                      </select>
+                    </label>
+                    {editing.targetDraft.mode === "workspace" && (
+                      <label className="schedule-edit-field">
+                        工作区 ID
+                        <input
+                          className="input"
+                          value={editing.targetDraft.workspaceId}
+                          onChange={(event) =>
+                            setEditing({
+                              ...editing,
+                              targetDraft: {
+                                mode: "workspace",
+                                workspaceId: event.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    {editing.targetDraft.mode === "directory" && (
+                      <label className="schedule-edit-field">
+                        目录路径
+                        <input
+                          className="input"
+                          value={editing.targetDraft.cwd}
+                          onChange={(event) =>
+                            setEditing({
+                              ...editing,
+                              targetDraft: { mode: "directory", cwd: event.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
                   </>
                 ) : (
                   <>
@@ -139,6 +207,9 @@ export function SchedulePanel({
                       <span>{scheduleKindLabel(record.kind)}</span>
                       <span>{formatScheduleInstant(record.scheduledAt)}</span>
                     </div>
+                    {targetLabel !== null && (
+                      <div className="schedule-target dim">{targetLabel}</div>
+                    )}
                     {record.prompt !== "" && (
                       <div className="schedule-prompt dim">{record.prompt}</div>
                     )}
@@ -166,7 +237,11 @@ export function SchedulePanel({
                         onUpdate(
                           record.id,
                           editing.expected,
-                          { title: editing.title, prompt: editing.prompt },
+                          {
+                            title: editing.title,
+                            prompt: editing.prompt,
+                            target: scheduleTargetWireFromDraft(editing.targetDraft),
+                          },
                           ownerSession,
                         );
                         setEditing(null);
@@ -196,12 +271,14 @@ export function SchedulePanel({
                           sessionId: ownerSession,
                           title: record.title,
                           prompt: record.prompt,
+                          targetDraft: scheduleTargetDraftFromWire(record.target, ownerSession),
                           expected: {
                             id: record.id,
                             kind: record.kind,
                             title: record.title,
                             prompt: record.prompt,
                             scheduledAt: record.scheduledAt,
+                            ...(record.target !== undefined ? { target: record.target } : {}),
                           },
                         })
                       }

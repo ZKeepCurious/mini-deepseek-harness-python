@@ -57,6 +57,8 @@ export interface TerminalCreateRequest {
   cols: number;
   rows: number;
   shellPath?: string;
+  /** 多目录环境下任选一根（须在环境 dir 资源内）；缺省为 `terminal/environment`.cwd。 */
+  cwd?: string;
 }
 
 export interface TerminalMux {

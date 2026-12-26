@@ -68,6 +68,13 @@ export function ChatView({
               </div>
             );
           }
+          if (row.kind === "workflow-history") {
+            return (
+              <div className="chat-workflow-history dim" key={row.key}>
+                {row.summary}
+              </div>
+            );
+          }
           if (row.kind === "command") {
             return (
               <div className="chat-command" key={row.key}>

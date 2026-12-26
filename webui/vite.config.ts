@@ -23,5 +23,14 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    fileParallelism: false,
+    pool: "forks",
+    poolOptions: {
+      forks: {
+        minForks: 1,
+        maxForks: 1,
+        execArgv: ["--max-old-space-size=8192"],
+      },
+    },
   },
 });

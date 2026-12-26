@@ -23,6 +23,7 @@ interface Props {
   onArchive?: (id: string) => void;
   onUnarchive?: (id: string) => void;
   onShowArchived?: (show: boolean) => void;
+  onEditWorkspace?: (workspaceId: string) => void;
   creating: boolean;
 }
 
@@ -42,6 +43,7 @@ export function SessionList({
   onArchive,
   onUnarchive,
   onShowArchived,
+  onEditWorkspace,
   creating,
 }: Props) {
   const archived = new Set(archivedIds);
@@ -187,6 +189,19 @@ export function SessionList({
                 >
                   <span>{group.title}</span>
                   <span className="dim">{group.sessions.length}</span>
+                  {group.workspaceId !== null && onEditWorkspace !== undefined && (
+                    <button
+                      type="button"
+                      className="btn small ghost"
+                      aria-label="编辑工作区目录"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onEditWorkspace(group.workspaceId!);
+                      }}
+                    >
+                      目录
+                    </button>
+                  )}
                 </button>
               )}
               {!folded && group.sessions.map((session) => renderSession(session))}

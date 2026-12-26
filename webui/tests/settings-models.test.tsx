@@ -37,7 +37,7 @@ describe("SettingsModels", () => {
         payload: { args: Record<string, unknown> };
       };
       switch (body.method) {
-        case "session/modelCatalog":
+        case "models/catalog":
           return ok(body.rpcId, {
             default: { provider: "fake", model: "fake-model" },
             routableProviders: ["fake"],

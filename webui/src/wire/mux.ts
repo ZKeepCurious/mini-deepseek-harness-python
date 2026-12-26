@@ -116,10 +116,16 @@ export class RemoteMuxConnection {
     };
     ws.onclose = () => {
       if (this.disposed) return;
-      this.disposed = true;
       this.failAll(new Error("remote.mux: socket closed"));
+      this.ws = null;
       this.onClose?.();
     };
+  }
+
+  /** 断线后重新打开 WebSocket（不视为 dispose）。 */
+  reconnect(): void {
+    if (this.disposed || this.ws !== null) return;
+    this.connect();
   }
 
   /** Open a stream; `next()` resolves downlink frames (`item`, `error`, or `end`). */

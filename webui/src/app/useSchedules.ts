@@ -22,7 +22,7 @@ export interface UseSchedules {
   update: (
     id: string,
     expected: ScheduleRecord,
-    patch: { title?: string; prompt?: string },
+    patch: { title?: string; prompt?: string; target?: ScheduleRecord["target"] },
     sessionIdOverride?: string,
   ) => Promise<boolean>;
 }
@@ -110,7 +110,7 @@ export function useSchedules(sessionId: string | null, subscribe: EmitSubscribe)
     async (
       id: string,
       expected: ScheduleRecord,
-      patch: { title?: string; prompt?: string },
+      patch: { title?: string; prompt?: string; target?: ScheduleRecord["target"] },
       sessionIdOverride?: string,
     ) => {
       const target = sessionIdOverride ?? sessionId;

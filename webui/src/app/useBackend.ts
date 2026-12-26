@@ -35,8 +35,15 @@ import {
   EMPTY_WORKSPACE_ROSTER,
   jobKillArgs,
   readJobOutputPreview,
+  parseObserveStateFrame,
+  parseObserveProjectionFrame,
+  applyObserveProjectionFrame,
+  type SessionPassiveState,
   workspaceFollowFrameOf,
   type WorkspaceRoster,
+  parseRemoteAccessFrame,
+  allowsAction,
+  type RemoteAccessFrame,
 } from "../wire";
 
 export interface ApprovalDisplayReason {
@@ -134,6 +141,10 @@ export interface UseBackend {
   killJob: (jobId: string) => Promise<void>;
   loadEarlierHistory: () => Promise<void>;
   previewJobOutput: (jobId: string) => Promise<string | null>;
+  /** 被动 state 流（`session/observeState`），供控制台与 H1 冷路径对齐。 */
+  passiveState: import("../wire/observe").SessionPassiveState | null;
+  remoteAccessOwner: boolean;
+  canAccess: (resource: { kind: string; id?: string }, action: string) => boolean;
   onEmit: EmitSubscribe;
 }
 
@@ -291,10 +302,58 @@ export function useBackend(): UseBackend {
     })();
   }, []);
 
+  const attachObserveProjections = useCallback((sessionId: string) => {
+    const mux = muxRef.current;
+    if (!mux) return;
+    observeProjectionsStreamRef.current?.close();
+    const stream = mux.openStream("session/observeProjections", { args: { sessionId } });
+    observeProjectionsStreamRef.current = stream;
+    void (async () => {
+      for (;;) {
+        const frame = await stream.next();
+        if (frame.type === "item") {
+          const parsed = parseObserveProjectionFrame(frame.value);
+          if (parsed === null || parsed.type === "ready") continue;
+          const next = applyObserveProjectionFrame(
+            projectionsRef.current[sessionId] ?? {},
+            parsed,
+          );
+          projectionsRef.current = { ...projectionsRef.current, [sessionId]: next };
+          syncContinuedQuestions(projectionsRef.current);
+          bump((n) => n + 1);
+        } else if (frame.type === "end" || frame.type === "error") {
+          return;
+        }
+      }
+    })();
+  }, [syncContinuedQuestions]);
+
+  const attachObserveState = useCallback((sessionId: string) => {
+    const mux = muxRef.current;
+    if (!mux) return;
+    observeStateStreamRef.current?.close();
+    setPassiveState(null);
+    const stream = mux.openStream("session/observeState", { args: { sessionId } });
+    observeStateStreamRef.current = stream;
+    void (async () => {
+      for (;;) {
+        const frame = await stream.next();
+        if (frame.type === "item") {
+          const state = parseObserveStateFrame(frame.value);
+          if (state !== null) setPassiveState(state);
+        } else if (frame.type === "end" || frame.type === "error") {
+          return;
+        }
+      }
+    })();
+  }, []);
+
   const attachJobs = useCallback((sessionId: string) => {
     const mux = muxRef.current;
     if (!mux) return;
+    jobsStreamRef.current?.close();
     const stream = mux.openStream("job/list", { args: { sessionId } });
+    jobsStreamRef.current = stream;
     (async () => {
       for (;;) {
         const frame = await stream.next();
@@ -311,10 +370,23 @@ export function useBackend(): UseBackend {
     })();
   }, []);
 
+  const workspacesStreamRef = useRef<StreamHandle | null>(null);
+  const eventsStreamRef = useRef<StreamHandle | null>(null);
+  const jobsStreamRef = useRef<StreamHandle | null>(null);
+  const observeStateStreamRef = useRef<StreamHandle | null>(null);
+  const observeProjectionsStreamRef = useRef<StreamHandle | null>(null);
+  const remoteAccessStreamRef = useRef<StreamHandle | null>(null);
+  const [passiveState, setPassiveState] = useState<SessionPassiveState | null>(null);
+  const [remoteAccessFrames, setRemoteAccessFrames] = useState<RemoteAccessFrame[]>([]);
+  const [remoteAccessOwner, setRemoteAccessOwner] = useState(true);
+  const reconnectTimerRef = useRef<number | null>(null);
+
   const attachWorkspaces = useCallback(() => {
     const mux = muxRef.current;
     if (!mux) return;
+    workspacesStreamRef.current?.close();
     const stream = mux.openStream("workspace/follow", { args: {} });
+    workspacesStreamRef.current = stream;
     void (async () => {
       for (;;) {
         const frame = await stream.next();
@@ -332,7 +404,8 @@ export function useBackend(): UseBackend {
 
   const attachControl = useCallback(() => {
     const mux = muxRef.current;
-    if (!mux || controlRef.current) return;
+    if (!mux) return;
+    controlRef.current?.close();
     const stream = mux.openStream("session/control", { args: {} });
     controlRef.current = stream;
     (async () => {
@@ -352,9 +425,112 @@ export function useBackend(): UseBackend {
     })();
   }, [syncContinuedQuestions]);
 
+  const attachRemoteAccess = useCallback(() => {
+    const mux = muxRef.current;
+    if (!mux) return;
+    remoteAccessStreamRef.current?.close();
+    setRemoteAccessFrames([]);
+    setRemoteAccessOwner(true);
+    const stream = mux.openStream("remoteAccess/follow", { args: {} });
+    remoteAccessStreamRef.current = stream;
+    void (async () => {
+      for (;;) {
+        const frame = await stream.next();
+        if (frame.type === "item") {
+          const parsed = parseRemoteAccessFrame(frame.value);
+          if (parsed === null) continue;
+          if (parsed.type === "baseline" && parsed.owner) {
+            setRemoteAccessOwner(true);
+            setRemoteAccessFrames([]);
+            continue;
+          }
+          setRemoteAccessOwner(false);
+          setRemoteAccessFrames((current) => [...current, parsed]);
+        } else if (frame.type === "end" || frame.type === "error") {
+          return;
+        }
+      }
+    })();
+  }, []);
+
+  const canAccess = useCallback(
+    (resource: { kind: string; id?: string }, action: string) => {
+      if (remoteAccessOwner) return true;
+      return allowsAction(remoteAccessFrames, resource, action);
+    },
+    [remoteAccessOwner, remoteAccessFrames],
+  );
+
+  const wireEventsStream = useCallback((mux: RemoteMuxConnection, events: RemoteEventClient) => {
+    eventsStreamRef.current?.close();
+    const es = mux.openStream("$events", { args: {} });
+    eventsStreamRef.current = es;
+    void (async () => {
+      for (;;) {
+        const frame = await es.next();
+        if (frame.type === "item") {
+          events.push(frame.value as never);
+        } else if (frame.type === "end" || frame.type === "error") {
+          return;
+        }
+      }
+    })();
+  }, []);
+
+  const bootMuxStreams = useCallback((mux: RemoteMuxConnection) => {
+    const events = eventsRef.current;
+    if (events !== null) wireEventsStream(mux, events);
+    attachControl();
+    attachWorkspaces();
+    attachRemoteAccess();
+    const selected = selectedRef.current;
+    if (selected !== null) {
+      attachFollow(selected);
+      attachJobs(selected);
+      attachObserveState(selected);
+      attachObserveProjections(selected);
+    }
+  }, [
+    attachControl,
+    attachFollow,
+    attachJobs,
+    attachObserveState,
+    attachObserveProjections,
+    attachRemoteAccess,
+    attachWorkspaces,
+    wireEventsStream,
+  ]);
+
+  const scheduleMuxReconnect = useCallback(() => {
+    if (reconnectTimerRef.current !== null) return;
+    reconnectTimerRef.current = window.setTimeout(() => {
+      reconnectTimerRef.current = null;
+      muxRef.current?.reconnect();
+    }, 1200);
+  }, []);
+
   // Initial connect: mux + $events + list
   useEffect(() => {
-    const mux = new RemoteMuxConnection({ url: "/api/remote.mux" });
+    const mux = new RemoteMuxConnection({
+      url: "/api/remote.mux",
+      onOpen: () => {
+        setConnected(true);
+        bootMuxStreams(mux);
+        void (async () => {
+          try {
+            const list = await rpc<{ items: SessionSummary[] }>("session/list", {});
+            setSessions(list.items ?? []);
+            setError(null);
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        })();
+      },
+      onClose: () => {
+        setConnected(false);
+        scheduleMuxReconnect();
+      },
+    });
     mux.connect();
     muxRef.current = mux;
 
@@ -449,20 +625,8 @@ export function useBackend(): UseBackend {
       },
     });
 
-    // wire $events as a stream over the mux: `$events` endpoint
-    // (single frame of `ready` then `emit`/`waterfall`/`cancel`)
-    const es = mux.openStream("$events", { args: {} });
-    (async () => {
-      for (;;) {
-        const frame = await es.next();
-        if (frame.type === "item") {
-          events.push(frame.value as never);
-        } else if (frame.type === "end" || frame.type === "error") {
-          return;
-        }
-      }
-    })();
     eventsRef.current = events;
+    wireEventsStream(mux, events);
     attachControl();
     attachWorkspaces();
 
@@ -477,15 +641,30 @@ export function useBackend(): UseBackend {
     })();
 
     return () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       for (const stream of waitStreamsRef.current.values()) stream.close();
       waitStreamsRef.current.clear();
       questionCardsRef.current.clear();
       questionHiddenRef.current.clear();
+      eventsStreamRef.current?.close();
+      workspacesStreamRef.current?.close();
       mux.disconnect();
       followRef.current = null;
       controlRef.current = null;
     };
-  }, [attachControl, attachFollow, attachWorkspaces, dropQuestion, publishQuestions]);
+  }, [
+    attachControl,
+    attachFollow,
+    attachWorkspaces,
+    bootMuxStreams,
+    dropQuestion,
+    publishQuestions,
+    scheduleMuxReconnect,
+    wireEventsStream,
+  ]);
 
   useEffect(() => {
     selectedRef.current = selected;
@@ -511,12 +690,14 @@ export function useBackend(): UseBackend {
       selectedRef.current = created.sessionId;
       attachFollow(created.sessionId);
       attachJobs(created.sessionId);
+      attachObserveState(created.sessionId);
+      attachObserveProjections(created.sessionId);
       return created.sessionId;
     } catch (e) {
       setError((e as Error).message);
       return undefined;
     }
-  }, [attachFollow, refresh]);
+  }, [attachFollow, attachJobs, attachObserveState, attachObserveProjections, refresh]);
 
   const forkSession = useCallback(async (id: string) => {
     try {
@@ -527,13 +708,15 @@ export function useBackend(): UseBackend {
       selectedRef.current = created.sessionId;
       attachFollow(created.sessionId);
       attachJobs(created.sessionId);
+      attachObserveState(created.sessionId);
+      attachObserveProjections(created.sessionId);
       setError(null);
       return created.sessionId;
     } catch (e) {
       setError((e as Error).message);
       return undefined;
     }
-  }, [attachFollow, refresh]);
+  }, [attachFollow, attachJobs, attachObserveState, attachObserveProjections, refresh]);
 
   const archiveSession = useCallback(async (id: string) => {
     try {
@@ -558,7 +741,9 @@ export function useBackend(): UseBackend {
     selectedRef.current = id;
     attachFollow(id);
     attachJobs(id);
-  }, [attachFollow, attachJobs]);
+    attachObserveState(id);
+    attachObserveProjections(id);
+  }, [attachFollow, attachJobs, attachObserveState, attachObserveProjections]);
 
   const sendPrompt = useCallback(async (text: string) => {
     if (!selected) return;
@@ -720,7 +905,7 @@ export function useBackend(): UseBackend {
     const throughSeq = pageThroughRef.current;
     if (throughSeq < -1) return;
     try {
-      const page = await rpc<{ records?: unknown; hasMore?: boolean }>("session/page", {
+      const page = await rpc<{ records?: unknown; hasMore?: boolean }>("session/events", {
         address: { kind: "session", sessionId: selected },
         throughSeq,
         beforeSeq,
@@ -789,6 +974,9 @@ export function useBackend(): UseBackend {
       killJob,
       loadEarlierHistory,
       previewJobOutput,
+      passiveState,
+      remoteAccessOwner,
+      canAccess,
       onEmit,
     };
   }, [
@@ -797,6 +985,6 @@ export function useBackend(): UseBackend {
     createSession, forkSession, archiveSession, unarchiveSession, selectSession, sendPrompt,
     updateQueue, askApproval, answerQuestion, dismissQuestion, revealQuestion, takeTimeQuestion,
     holdQuestionFocus, releaseQuestionFocus, engageQuestion, cancelSession, killJob,
-    loadEarlierHistory, previewJobOutput, onEmit,
+    loadEarlierHistory, previewJobOutput, passiveState, remoteAccessOwner, canAccess, onEmit,
   ]);
 }

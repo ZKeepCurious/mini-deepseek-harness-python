@@ -160,7 +160,7 @@ class AccountServer {
         return this.runningTasks === "refuse"
           ? refused(body.rpcId, "gateway/disconnected", "account state unavailable")
           : ok(body.rpcId, this.runningTasks);
-      case "session/initializeDefaultModel":
+      case "models/initializeDefaultModel":
         return ok(body.rpcId);
       default:
         return refused(body.rpcId, "gateway/error", `unexpected method ${body.method}`);

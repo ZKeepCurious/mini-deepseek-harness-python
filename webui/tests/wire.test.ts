@@ -72,7 +72,7 @@ describe("rpc: two-envelope unary", () => {
         { status: 200 }
       );
     });
-    await rpc("session/page", {}, { fetchImpl, uuid: () => "fixed" });
+    await rpc("session/events", {}, { fetchImpl, uuid: () => "fixed" });
   });
 
   it("sends no auth header without a page token", async () => {
@@ -355,6 +355,24 @@ describe("RemoteMuxConnection", () => {
     await expect(handle.next()).rejects.toThrow(/socket closed/);
   });
 
+  it("reconnect opens a new socket after an unpremeditated close", () => {
+    const onClose = vi.fn();
+    const conn = new RemoteMuxConnection({
+      url: "/api/remote.mux",
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+      onClose,
+    });
+    conn.connect();
+    const first = FakeWebSocket.instances[0];
+    first.open();
+    first.close();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const countBefore = FakeWebSocket.instances.length;
+    conn.reconnect();
+    expect(FakeWebSocket.instances.length).toBe(countBefore + 1);
+    conn.disconnect();
+  });
+
   it("fails every open stream on disconnect", async () => {
     const conn = new RemoteMuxConnection({
       url: "/api/remote.mux",
@@ -519,5 +537,30 @@ describe("isControlFrame (session/control, rc.1)", () => {
     expect(isControlFrame({ type: "queue", sessionId: "s1", items: [] })).toBe(false);
     expect(isControlFrame({ type: "jobs", sessionId: "s1", jobs: [] })).toBe(false);
     expect(isControlFrame(null)).toBe(false);
+  });
+});
+
+describe("environmentForWorkspace", () => {
+  it("resolves default environment from roster", async () => {
+    const { environmentForWorkspace } = await import("../src/wire/workspace-environment");
+    const workspace = {
+      workspaceId: "w1",
+      path: "/proj",
+      title: "Proj",
+      sessionIds: [],
+      defaultEnvironmentId: "env-1",
+    };
+    const roster = {
+      items: [workspace],
+      environments: [{
+        environmentId: "env-1",
+        resources: [{ kind: "dir" as const, path: "/proj" }],
+        createdAt: "t",
+        updatedAt: "t",
+      }],
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+    };
+    expect(environmentForWorkspace(roster, workspace)?.environmentId).toBe("env-1");
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { StreamHandle } from "../wire/mux";
 import type {
@@ -7,14 +7,28 @@ import type {
   WorkspaceServices,
 } from "../wire/workspace";
 
+const EMPTY_ROOTS: string[] = [];
+
 interface Props {
   sessionId: string | null;
   services: WorkspaceServices;
+  /** 工作区环境多目录；空则退回会话相对根 `"."`。 */
+  directoryRoots?: string[];
   onOpen: (path: string) => void;
 }
 
 function childPath(parent: string, name: string): string {
-  return parent === "." ? name : `${parent}/${name}`;
+  if (parent === ".") return name;
+  const sep = parent.includes("\\") ? "\\" : "/";
+  if (parent.endsWith(sep)) return `${parent}${name}`;
+  return `${parent}${sep}${name}`;
+}
+
+function rootLabel(path: string): string {
+  const normalized = path.replace(/[\\/]+$/, "");
+  const parts = normalized.split(/[/\\]/);
+  const base = parts[parts.length - 1];
+  return base !== "" ? base : path;
 }
 
 function entryLabel(entry: WorkspaceFileEntry): string {
@@ -23,7 +37,11 @@ function entryLabel(entry: WorkspaceFileEntry): string {
   return `${entry.name} · ${size}`;
 }
 
-export function FilesPanel({ sessionId, services, onOpen }: Props) {
+export function FilesPanel({ sessionId, services, directoryRoots = EMPTY_ROOTS, onOpen }: Props) {
+  const topLevels = useMemo(
+    () => (directoryRoots.length > 0 ? directoryRoots : ["."]),
+    [directoryRoots],
+  );
   const [loaded, setLoaded] = useState<Record<string, WorkspaceFileEntry[]>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState<ReadonlySet<string>>(() => new Set());
@@ -40,9 +58,16 @@ export function FilesPanel({ sessionId, services, onOpen }: Props) {
     activeReads.current.clear();
     queuedReads.current.clear();
     if (sessionId === null) return;
-    void services.list(sessionId, ".")
-      .then((result) => {
-        if (!cancelled) setLoaded({ ".": result.entries });
+    void Promise.all(
+      topLevels.map((path) =>
+        services.list(sessionId, path).then((result) => ({ path, entries: result.entries })),
+      ),
+    )
+      .then((rows) => {
+        if (cancelled) return;
+        const next: Record<string, WorkspaceFileEntry[]> = {};
+        for (const row of rows) next[row.path] = row.entries;
+        setLoaded(next);
       })
       .catch((cause: unknown) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
@@ -50,7 +75,7 @@ export function FilesPanel({ sessionId, services, onOpen }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [services, sessionId]);
+  }, [services, sessionId, topLevels]);
 
   const loadDirectory = useCallback(async (path: string) => {
     if (sessionId === null) return;
@@ -79,15 +104,13 @@ export function FilesPanel({ sessionId, services, onOpen }: Props) {
     }
   }, [services, sessionId]);
 
-  // One watch per open level. The key keeps a session reset (a fresh empty set)
-  // from bouncing every stream when the expansion contents did not change.
-  const watchKey = [".", ...expanded].join("\0");
+  const watchKey = [...topLevels, ...expanded].join("\0");
 
   useEffect(() => {
     if (sessionId === null) return;
     let cancelled = false;
     const handles: StreamHandle[] = [];
-    const paths = watchKey.split("\0");
+    const paths = [...new Set(watchKey.split("\0").filter((path) => path.length > 0))];
     for (const path of paths) {
       let handle: StreamHandle;
       try {
@@ -151,6 +174,8 @@ export function FilesPanel({ sessionId, services, onOpen }: Props) {
       );
     });
 
+  const anyLoaded = topLevels.some((path) => loaded[path] !== undefined);
+
   return (
     <div className="panel files-panel">
       <div className="panel-header">
@@ -161,12 +186,21 @@ export function FilesPanel({ sessionId, services, onOpen }: Props) {
       <div className="panel-body">
         {sessionId === null && <div className="empty">选择会话查看工作区文件</div>}
         {error !== null && <div className="file-error" role="alert">{error}</div>}
-        {sessionId !== null && loaded["."] === undefined && error === null && (
+        {sessionId !== null && !anyLoaded && error === null && (
           <div className="empty dim">加载中…</div>
         )}
         {sessionId !== null && (
           <div role="tree" aria-label="工作区文件" className="file-tree">
-            {renderEntries(".", 0)}
+            {topLevels.map((root) => (
+              <div key={root} className="file-root-section">
+                {topLevels.length > 1 && (
+                  <div className="file-root-label dim" style={{ paddingLeft: 8 }}>
+                    {rootLabel(root)}
+                  </div>
+                )}
+                {renderEntries(root, topLevels.length > 1 ? 0 : 0)}
+              </div>
+            ))}
           </div>
         )}
       </div>

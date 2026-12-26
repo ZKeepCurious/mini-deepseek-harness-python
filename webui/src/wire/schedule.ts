@@ -1,6 +1,12 @@
-// schedule Remote namespace (§4.9): list/delete for the active session roster.
+// schedule Host Remote（040）：list/edit/create + catalog。
 
 import { rpc } from "./rpc";
+
+export interface ScheduleTargetWire {
+  kind: string;
+  sessionId?: string;
+  create?: Record<string, unknown>;
+}
 
 export interface ScheduleRecord {
   id: string;
@@ -8,11 +14,14 @@ export interface ScheduleRecord {
   title: string;
   prompt: string;
   scheduledAt: string;
+  target?: ScheduleTargetWire;
 }
 
 export interface ScheduleCatalogEntry extends ScheduleRecord {
   sessionId: string;
   status: string;
+  involvedSessionIds?: string[];
+  updatedAt?: string;
   lastDelivery?: string;
 }
 
@@ -24,13 +33,100 @@ export function scheduleRecordOf(x: unknown): ScheduleRecord | null {
   if (typeof r.title !== "string") return null;
   if (typeof r.prompt !== "string") return null;
   if (typeof r.scheduledAt !== "string" || r.scheduledAt === "") return null;
+  const target =
+    typeof r.target === "object" && r.target !== null
+      ? (r.target as ScheduleTargetWire)
+      : undefined;
   return {
     id: r.id,
     kind: r.kind,
     title: r.title,
     prompt: r.prompt,
     scheduledAt: r.scheduledAt,
+    ...(target !== undefined ? { target } : {}),
   };
+}
+
+export type ScheduleTargetDraft =
+  | { mode: "session"; sessionId: string }
+  | { mode: "workspace"; workspaceId: string }
+  | { mode: "directory"; cwd: string }
+  | { mode: "default" };
+
+export function scheduleTargetDraftFromWire(
+  target: ScheduleTargetWire | undefined,
+  fallbackSessionId: string,
+): ScheduleTargetDraft {
+  if (target === undefined) {
+    return { mode: "session", sessionId: fallbackSessionId };
+  }
+  if (target.kind === "session" && typeof target.sessionId === "string") {
+    return { mode: "session", sessionId: target.sessionId };
+  }
+  const create = target.create;
+  if (create !== undefined) {
+    const destination = create.destination;
+    if (typeof destination === "object" && destination !== null) {
+      const dest = destination as Record<string, unknown>;
+      if (dest.kind === "workspace" && typeof dest.workspaceId === "string") {
+        return { mode: "workspace", workspaceId: dest.workspaceId };
+      }
+      if (dest.kind === "directory" && typeof dest.cwd === "string") {
+        return { mode: "directory", cwd: dest.cwd };
+      }
+      if (dest.kind === "default") return { mode: "default" };
+    }
+    if (typeof create.cwd === "string" && create.cwd !== "") {
+      return { mode: "directory", cwd: create.cwd };
+    }
+  }
+  return { mode: "default" };
+}
+
+export function scheduleTargetWireFromDraft(draft: ScheduleTargetDraft): ScheduleTargetWire {
+  switch (draft.mode) {
+    case "session":
+      return { kind: "session", sessionId: draft.sessionId };
+    case "workspace":
+      return {
+        kind: "new_once",
+        create: { destination: { kind: "workspace", workspaceId: draft.workspaceId } },
+      };
+    case "directory":
+      return {
+        kind: "new_once",
+        create: { destination: { kind: "directory", cwd: draft.cwd } },
+      };
+    default:
+      return { kind: "new_once", create: { destination: { kind: "default" } } };
+  }
+}
+
+export function scheduleTargetLabel(target: ScheduleTargetWire | undefined): string | null {
+  if (target === undefined) return null;
+  if (target.kind === "session" && typeof target.sessionId === "string") {
+    return `投递：会话 ${target.sessionId}`;
+  }
+  if (target.kind === "new" || target.kind === "new_once") {
+    const create = target.create;
+    if (create === undefined) return "投递：新建会话";
+    const destination = create.destination;
+    if (typeof destination === "object" && destination !== null) {
+      const dest = destination as Record<string, unknown>;
+      if (dest.kind === "workspace" && typeof dest.workspaceId === "string") {
+        return `投递：工作区 ${dest.workspaceId}`;
+      }
+      if (dest.kind === "directory" && typeof dest.cwd === "string") {
+        return `投递：目录 ${dest.cwd}`;
+      }
+      if (dest.kind === "default") return "投递：默认目录";
+    }
+    if (typeof create.cwd === "string" && create.cwd !== "") {
+      return `投递：目录 ${create.cwd}`;
+    }
+    return "投递：新建会话";
+  }
+  return `投递：${target.kind}`;
 }
 
 export function parseScheduleList(value: unknown): ScheduleRecord[] {
@@ -74,20 +170,39 @@ export function formatScheduleInstant(iso: string, timeZone?: string): string {
   }).format(new Date(ms));
 }
 
-export function scheduleDeleteSucceeded(result: unknown): boolean {
+export function scheduleEditDeleteSucceeded(result: unknown): boolean {
   if (typeof result !== "object" || result === null) return false;
   const r = result as { deleted?: unknown };
   return r.deleted === true;
 }
 
-export async function loadSessionSchedules(sessionId: string): Promise<ScheduleRecord[]> {
-  const value = await rpc<unknown>("schedule/list", { sessionId });
-  return parseScheduleList(value);
+function filterSessionItems(sessionId: string, items: ScheduleCatalogEntry[]): ScheduleRecord[] {
+  const scoped = items.filter(
+    (row) =>
+      row.sessionId === sessionId ||
+      (row.involvedSessionIds !== undefined && row.involvedSessionIds.includes(sessionId)),
+  );
+  return sortSchedules(scoped);
 }
 
-export async function deleteSessionSchedule(sessionId: string, id: string): Promise<boolean> {
-  const result = await rpc<unknown>("schedule/delete", { sessionId, id });
-  return scheduleDeleteSucceeded(result);
+export async function loadSessionSchedules(sessionId: string): Promise<ScheduleRecord[]> {
+  const value = await rpc<{ items?: unknown }>("schedule/list", { active: true, limit: 500 });
+  const items = parseScheduleCatalog(Array.isArray(value?.items) ? value.items : value);
+  return filterSessionItems(sessionId, items);
+}
+
+export async function deleteSessionSchedule(
+  sessionId: string,
+  id: string,
+  expectedUpdatedAt?: string,
+): Promise<boolean> {
+  void sessionId;
+  const result = await rpc<unknown>("schedule/edit", {
+    id,
+    action: "delete",
+    ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+  });
+  return scheduleEditDeleteSucceeded(result);
 }
 
 export interface ScheduleDeliveryRecord {
@@ -123,11 +238,11 @@ export function parseScheduleHistory(value: unknown): ScheduleDeliveryRecord[] {
 }
 
 export async function loadScheduleHistory(
-  sessionId: string,
+  _sessionId: string,
   scheduleId: string,
   limit = 20,
 ): Promise<ScheduleDeliveryRecord[]> {
-  const value = await rpc<unknown>("schedule/history", { sessionId, id: scheduleId, limit });
+  const value = await rpc<unknown>("schedule/history", { id: scheduleId, limit });
   return parseScheduleHistory(value);
 }
 
@@ -161,24 +276,28 @@ export async function loadScheduleCatalog(): Promise<ScheduleCatalogEntry[]> {
   return parseScheduleCatalog(value);
 }
 
-export function scheduleUpdateSucceeded(result: unknown): boolean {
+export function scheduleEditUpdateSucceeded(result: unknown): boolean {
   if (typeof result !== "object" || result === null) return false;
-  const row = result as { updated?: unknown };
-  return row.updated === true;
+  const row = result as { id?: unknown; code?: unknown };
+  return typeof row.id === "string" && row.code === undefined;
 }
 
 export async function updateSessionSchedule(
   sessionId: string,
   id: string,
-  expected: ScheduleRecord,
-  patch: { title?: string; prompt?: string },
+  expected: ScheduleRecord & { updatedAt?: string },
+  patch: { title?: string; prompt?: string; target?: ScheduleTargetWire },
 ): Promise<boolean> {
-  const result = await rpc<unknown>("schedule/update", {
-    sessionId,
+  void sessionId;
+  const result = await rpc<unknown>("schedule/edit", {
     id,
-    expected,
-    ...(patch.title !== undefined ? { title: patch.title } : {}),
-    ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+    action: "update",
+    ...(expected.updatedAt !== undefined ? { expectedUpdatedAt: expected.updatedAt } : {}),
+    patch: {
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+      ...(patch.target !== undefined ? { target: patch.target } : {}),
+    },
   });
-  return scheduleUpdateSucceeded(result);
+  return scheduleEditUpdateSucceeded(result);
 }

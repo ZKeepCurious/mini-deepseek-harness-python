@@ -13,6 +13,8 @@ const TerminalScreen = lazy(() =>
 interface Props {
   sessionId: string | null;
   services: TerminalServices;
+  /** 环境多目录根（与 Files 面一致；新建终端可择一根作为起始 cwd）。 */
+  directoryRoots?: string[];
 }
 
 
@@ -43,12 +45,13 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TerminalPanel({ sessionId, services }: Props) {
+export function TerminalPanel({ sessionId, services, directoryRoots = [] }: Props) {
   const [terminals, setTerminals] = useState<TerminalInfo[]>([]);
   const [shells, setShells] = useState<TerminalShell[]>([]);
   const [environment, setEnvironment] = useState<TerminalEnvironment | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [shellPath, setShellPath] = useState("");
+  const [createCwd, setCreateCwd] = useState("");
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,8 +103,19 @@ export function TerminalPanel({ sessionId, services }: Props) {
     };
   }, [sessionId, services, loadAttempt]);
 
+  useEffect(() => {
+    if (!environment) {
+      setCreateCwd("");
+      return;
+    }
+    const roots = directoryRoots.length > 0 ? directoryRoots : [environment.cwd];
+    const preferred =
+      roots.find((root) => root === environment.cwd) ?? roots[0] ?? environment.cwd;
+    setCreateCwd(preferred);
+  }, [environment, directoryRoots, sessionId]);
+
   const createTerminal = useCallback(
-    async (path = shellPath) => {
+    async (path = shellPath, cwd = createCwd) => {
       if (!sessionId || !environment || creating) return;
       setCreating(true);
       setError(null);
@@ -111,6 +125,7 @@ export function TerminalPanel({ sessionId, services }: Props) {
           cols: Math.min(80, environment.maxCols),
           rows: Math.min(24, environment.maxRows),
           ...(path === "" ? {} : { shellPath: path }),
+          ...(cwd === "" || cwd === environment.cwd ? {} : { cwd }),
         });
         rememberShell(info.shell.path);
         setTerminals((current) => [...current, info]);
@@ -121,7 +136,7 @@ export function TerminalPanel({ sessionId, services }: Props) {
         setCreating(false);
       }
     },
-    [sessionId, environment, creating, shellPath, services],
+    [sessionId, environment, creating, shellPath, createCwd, services],
   );
 
   const closeTerminal = useCallback(
@@ -209,6 +224,20 @@ export function TerminalPanel({ sessionId, services }: Props) {
           ))}
         </div>
         <span className="spacer" />
+        {directoryRoots.length > 1 && (
+          <select
+            className="terminal-shell"
+            aria-label="终端起始目录"
+            value={createCwd}
+            onChange={(event) => setCreateCwd(event.target.value)}
+          >
+            {directoryRoots.map((root) => (
+              <option key={root} value={root}>
+                {root}
+              </option>
+            ))}
+          </select>
+        )}
         {shells.length > 0 && (
           <select
             className="terminal-shell"
@@ -254,7 +283,27 @@ export function TerminalPanel({ sessionId, services }: Props) {
         {!loading && sessionId && error === null && terminals.length === 0 && (
           <div className="terminal-guide">
             <div className="terminal-guide-title">在会话工作目录打开一个 shell</div>
-            <div className="terminal-guide-path">{environment?.cwd ?? ""}</div>
+            <div className="terminal-guide-path">
+              {directoryRoots.length > 1 ? createCwd : (environment?.cwd ?? "")}
+            </div>
+            {directoryRoots.length > 1 && (
+              <div className="terminal-guide-roots">
+                <label className="dim">
+                  起始目录
+                  <select
+                    className="terminal-shell"
+                    value={createCwd}
+                    onChange={(event) => setCreateCwd(event.target.value)}
+                  >
+                    {directoryRoots.map((root) => (
+                      <option key={root} value={root}>
+                        {root}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
             <div className="terminal-guide-actions">
               {shells.map((shell) => (
                 <button

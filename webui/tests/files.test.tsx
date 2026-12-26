@@ -26,6 +26,9 @@ function fakeStream(): FakeStream {
     endUplink: () => undefined,
     close() {
       this.closed = true;
+      while (waiters.length > 0) {
+        waiters.shift()!({ type: "end", streamId: this.streamId });
+      }
     },
     next() {
       if (queue.length > 0) return Promise.resolve(queue.shift()!);

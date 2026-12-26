@@ -221,6 +221,13 @@ function RowView({
       </div>
     );
   }
+  if (row.kind === "workflow-history") {
+    return (
+      <div className={`vrow workflow-history${matched ? " hit" : ""}`}>
+        <span className="dim workflow-history-text">{row.summary}</span>
+      </div>
+    );
+  }
   if (row.kind === "message") {
     return (
       <div className={`vrow msg ${row.role === "user" ? "user" : "assistant"}${matched ? " hit" : ""}`}>

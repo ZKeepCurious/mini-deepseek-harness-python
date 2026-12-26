@@ -24,6 +24,7 @@ import {
   type DockLayout,
   type RightView,
 } from "./rightDock";
+import { workspaceDirectoryRootsForSession } from "../wire/workspaces";
 import { inboxQueue } from "../wire/control";
 import { permissionSelectionOf } from "../wire/permissions";
 import { composerServices, executeCommand } from "../wire/composer";
@@ -55,6 +56,8 @@ import { Composer } from "../composer/Composer";
 import { useModelCatalog } from "./useModelCatalog";
 import { BrandSlot } from "../ui/BrandSlot";
 import { DirectoryPickerDialog } from "../ui/DirectoryPickerDialog";
+import { EditWorkspaceEnvironmentDialog } from "../ui/EditWorkspaceEnvironmentDialog";
+import { environmentForWorkspace } from "../wire/workspace-environment";
 import { OpenInAppMenu } from "../ui/OpenInAppMenu";
 
 const TerminalPanel = lazy(() =>
@@ -93,6 +96,7 @@ export function App() {
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [directoryPickerOpen, setDirectoryPickerOpen] = useState(false);
+  const [editWorkspaceId, setEditWorkspaceId] = useState<string | null>(null);
   const [dock, setDock] = useState<DockLayout>(() => defaultDockLayout());
   const dockRef = useRef(dock);
   dockRef.current = dock;
@@ -224,6 +228,14 @@ export function App() {
       ? null
       : bk.sessions.find((session) => session.sessionId === bk.selectedId) ?? null;
   const feedbackEnabled = messageFeedback.error === null && !messageFeedback.loading;
+  const editWorkspace =
+    editWorkspaceId === null
+      ? undefined
+      : bk.workspaces.items.find((item) => item.workspaceId === editWorkspaceId);
+  const fileDirectoryRoots = useMemo(
+    () => (bk.selectedId === null ? [] : workspaceDirectoryRootsForSession(bk.workspaces, bk.selectedId)),
+    [bk.selectedId, bk.workspaces],
+  );
 
   return (
     <div className="shell" style={{ gridTemplateColumns: columns }}>
@@ -245,6 +257,7 @@ export function App() {
           onArchive={bk.archiveSession}
           onUnarchive={bk.unarchiveSession}
           onShowArchived={setShowArchived}
+          onEditWorkspace={setEditWorkspaceId}
           creating={false}
         />
         {bk.selectedId !== null && (
@@ -422,11 +435,16 @@ export function App() {
             <FilesPanel
               sessionId={bk.selectedId}
               services={bk.workspace}
+              directoryRoots={fileDirectoryRoots}
               onOpen={setPreviewPath}
             />
           ) : dock.view === "terminal" ? (
             <Suspense fallback={<div className="empty">加载终端…</div>}>
-              <TerminalPanel sessionId={bk.selectedId} services={bk.terminal} />
+              <TerminalPanel
+                sessionId={bk.selectedId}
+                services={bk.terminal}
+                directoryRoots={fileDirectoryRoots}
+              />
             </Suspense>
           ) : dock.view === "schedule" ? (
             <SchedulePanel
@@ -474,6 +492,12 @@ export function App() {
           <span>connecting…</span>
         )}
         <span>{bk.connected ? "已连接" : "未连接"}</span>
+        {bk.passiveState && bk.selectedId && (
+          <span className="dim">
+            passive cursor {bk.passiveState.cursor}
+            {bk.passiveState.running ? " · running" : ""}
+          </span>
+        )}
         <span>{bk.sessions.length} 会话</span>
         <AccountMenu
           account={account}
@@ -534,6 +558,14 @@ export function App() {
           void bk.createSession(path);
         }}
       />
+      {editWorkspace !== undefined && (
+        <EditWorkspaceEnvironmentDialog
+          open
+          workspace={editWorkspace}
+          environment={environmentForWorkspace(bk.workspaces, editWorkspace)}
+          onClose={() => setEditWorkspaceId(null)}
+        />
+      )}
     </div>
   );
 }

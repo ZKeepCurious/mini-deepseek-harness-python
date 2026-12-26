@@ -57,6 +57,16 @@ export interface WebhookNoticeRow {
   height: number;
 }
 
+/** Retired `tool-workflow/*` session events — display only, no replay. */
+export interface WorkflowHistoryRow {
+  kind: "workflow-history";
+  key: string;
+  turn: number;
+  seq: number;
+  summary: string;
+  height: number;
+}
+
 export interface ToolRow {
   kind: "tool";
   key: string;
@@ -122,6 +132,7 @@ export type TrajectoryRow =
   | TurnRow
   | MessageRow
   | WebhookNoticeRow
+  | WorkflowHistoryRow
   | ToolRow
   | SummaryRow
   | NoticeRow
@@ -201,6 +212,33 @@ function toolHeight(args: string, result: string): number {
 function stringOf(value: unknown): string {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function workflowHistorySummary(ev: EventEnvelope): string | null {
+  const d = dataOf(ev);
+  switch (ev.type) {
+    case "tool-workflow/run-start": {
+      const name = stringOf(d.name) || "未命名";
+      return `工作流「${name}」开始（历史记录，工具已退役）`;
+    }
+    case "tool-workflow/agent-start": {
+      const seq = stringOf(d.seq);
+      const label = stringOf(d.label) || "子代理";
+      const phase = typeof d.phase === "string" && d.phase !== "" ? ` · ${d.phase}` : "";
+      return `  步骤 ${seq}：${label}${phase}`;
+    }
+    case "tool-workflow/agent-end": {
+      const seq = stringOf(d.seq);
+      const outcome = stringOf(d.outcome) || "unknown";
+      return `  步骤 ${seq} 结束：${outcome}`;
+    }
+    case "tool-workflow/run-end": {
+      const reason = stringOf(d.stopReason) || "unknown";
+      return `工作流结束：${reason}`;
+    }
+    default:
+      return null;
+  }
 }
 
 function toolResultOf(ev: EventEnvelope): {
@@ -331,6 +369,18 @@ export function groupRows(events: readonly EventEnvelope[]): TrajectoryRow[] {
           height: H_NOTICE,
         });
       }
+      continue;
+    }
+    const workflowSummary = workflowHistorySummary(ev);
+    if (workflowSummary !== null) {
+      rows.push({
+        kind: "workflow-history",
+        key: `workflow:${ev.seq}`,
+        turn,
+        seq: ev.seq,
+        summary: workflowSummary,
+        height: H_NOTICE,
+      });
       continue;
     }
     const msg = messageOf(ev);
