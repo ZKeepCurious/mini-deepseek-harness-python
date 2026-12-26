@@ -1702,6 +1702,66 @@ class V4PayloadStreamTest(unittest.TestCase):
         assert_released_v4_artifact(artifact)
 
 
+class V4040AlphaEventReadTest(unittest.TestCase):
+    """dsh-v0.4.0-alpha.1：8 项 KNOWN_TYPES 差集 + target restore 可读。"""
+
+    def _events(self):
+        payloads = {
+            "action-cards/decision": {
+                "cardId": "c1", "phase": "proposed", "action": "approve"},
+            "environment/change": {"id": "env-1"},
+            "model/selection": {"provider": "p", "model": "m"},
+            "subagent/catalog": {"version": 3, "catalog": {"mode": "unknown"}},
+            "subagent/model-selection-policy": {
+                "allowedModels": [{"provider": "p", "model": "m"}]},
+            "team/mode": {"enabled": False},
+            "web/deepseek-search-llm-request": {
+                "endpoint": "https://api.example.com",
+                "apiVersion": "v1",
+                "body": {
+                    "model": "m",
+                    "max_tokens": 1,
+                    "messages": [{"role": "user",
+                                  "content": [{"type": "text", "text": "x"}]}],
+                    "tools": [{
+                        "type": "web_search_20250305",
+                        "name": "web_search",
+                        "max_uses": 1,
+                    }],
+                },
+            },
+            "workspace-root/change": {"cwd": "/tmp/w"},
+        }
+        events = [
+            ev(0, 100, "turn/start", {"turn": 1}),
+            ev(1, 101, "step/start", {"turn": 1, "step": 1}),
+        ]
+        seq = 2
+        for etype, data in payloads.items():
+            events.append(ev(seq, 100 + seq, etype, data))
+            seq += 1
+        events.extend([
+            ev(seq, 100 + seq, "step/end", {"turn": 1, "step": 1}),
+            ev(seq + 1, 100 + seq + 1, "turn/end",
+               {"turn": 1, "reason": {"kind": "completed"}}),
+        ])
+        return events
+
+    def test_alpha_types_known_and_target_valid(self):
+        for name in (
+            "action-cards/decision", "environment/change", "model/selection",
+            "subagent/catalog", "subagent/model-selection-policy", "team/mode",
+            "web/deepseek-search-llm-request", "workspace-root/change",
+        ):
+            self.assertIn(name, KNOWN_TYPES)
+            self.assertIn(name, RELEASED_V4_EVENT_TYPES)
+        assert_released_v4_artifact(v4_artifact(self._events()))
+
+    def test_restore_current_accepts_alpha_events(self):
+        artifact = v4_artifact(self._events())
+        self.assertIs(restore_released_v4_artifact(artifact, KNOWN_TYPES), artifact)
+
+
 class V4MarkerCutTest(unittest.TestCase):
     def test_cut_exceeds_events(self):
         artifact = v4_throughput()

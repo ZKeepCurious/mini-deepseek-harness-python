@@ -520,6 +520,17 @@ class SessionPersistence:
         """
         raise NotImplementedError
 
+    def capabilities(self) -> dict:
+        """存储后端能力（对齐 session-persistence capabilities）。"""
+        return {"delete": False}
+
+    def reserve_deletion(self, session_id: str, cwd: str | None = None,
+                         signal: Any = None):
+        """抢占删除写锁；不支持的后端抛 SESSION_DELETE_UNSUPPORTED。"""
+        from .deletion import SESSION_DELETE_UNSUPPORTED
+
+        raise RuntimeError(SESSION_DELETE_UNSUPPORTED)
+
     def commit_repair(self, session_id: str, closers: list[dict], cwd: str | None = None,
                       recovered: list[dict] | None = None) -> None:
         """把崩溃修复持久化落盘（对齐上游 PersistenceBackend.commitRepair）。
@@ -1018,6 +1029,74 @@ class JsonlPersistence(SessionPersistence):
     def inspect(self, session_id, cwd: str | None = None):
         header, events = self._load_checked(session_id, cwd)
         return {"meta": _header_meta(header) if header else None, "events": events}
+
+    def format_status(self, session_id: str, cwd: str | None = None) -> str | None:
+        """只读分类：不触发 migrate-on-open（对齐上游 stat.formatStatus）。"""
+        self._ensure_root_encoding()
+
+        def from_session_dir(session_dir: Path) -> str | None:
+            if not session_dir.is_dir():
+                return None
+            resolved = resolve_generation_in_directory(session_dir, self.compression)
+            if resolved is None:
+                return None
+            source_version = resolved["source_version"]
+            if source_version == SESSION_FORMAT_VERSION:
+                return "current"
+            if (isinstance(source_version, int) and not isinstance(source_version, bool)
+                    and 0 <= source_version < SESSION_FORMAT_VERSION):
+                return "migration-required"
+            return "migration-required"
+
+        if cwd is not None:
+            return from_session_dir(_session_dir(self.root, cwd, session_id))
+
+        statuses: list[str] = []
+        for project in self._list_project_dirs():
+            for entry in project.iterdir():
+                if entry.is_file() and (
+                    entry.name.endswith(".jsonl") or entry.name.endswith(".jsonl.zstd")
+                ):
+                    return "migration-required"
+            status = from_session_dir(project / encode_segment(session_id))
+            if status is not None:
+                statuses.append(status)
+        if not statuses:
+            return None
+        if len(set(statuses)) > 1:
+            raise ValueError(
+                f'duplicate JSONL session id "{session_id}" appears in multiple '
+                "project directories"
+            )
+        return statuses[0]
+
+    def capabilities(self) -> dict:
+        return {"delete": True}
+
+    def reserve_deletion(self, session_id: str, cwd: str | None = None,
+                         signal: Any = None):
+        from .deletion import SessionDeletionReservation, try_acquire_session_lock
+
+        self._ensure_root_encoding()
+        resolved_cwd = cwd if cwd is not None else self._cwd.get(session_id)
+        cached = self._paths.get(session_id)
+        if cached is not None:
+            session_dir = cached.parent
+        else:
+            located = None
+            for project in self._list_project_dirs():
+                candidate = project / encode_segment(session_id)
+                if candidate.is_dir():
+                    located = candidate
+                    break
+            session_dir = (
+                located if located is not None
+                else _session_dir(self.root, resolved_cwd, session_id)
+            )
+        session_dir.mkdir(parents=True, exist_ok=True)
+        lock = try_acquire_session_lock(session_dir / ".delete.lock")
+        return SessionDeletionReservation(
+            lock, session_dir, self, session_id, resolved_cwd)
 
     def list_headers(self):
         """枚举有效唯一会话的 header（只读首行/首帧——列举的成本随会话数而非

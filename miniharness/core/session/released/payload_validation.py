@@ -828,6 +828,44 @@ def working_directory_change_value(data: dict, label: str) -> None:
     non_empty_string(record.get("cwd"), f"{label} cwd")
 
 
+def workspace_root_change_value(data: dict, label: str) -> None:
+    """workspace-root/change 载荷（上游 working-directory，V4 执行根）：{cwd,
+    host?:{id,cwd}}。"""
+    record = exact_record(data, label, ["cwd"], ["host"])
+    non_empty_string(record.get("cwd"), f"{label} cwd")
+    if record.get("host") is not None:
+        host = exact_record(record.get("host"), f"{label} host", ["id", "cwd"])
+        non_empty_string(host.get("id"), f"{label} host id")
+        non_empty_string(host.get("cwd"), f"{label} host cwd")
+
+
+def environment_change_value(data: dict, label: str) -> None:
+    """environment/change 载荷（上游 session-environment）：恰 {id}。"""
+    record = exact_record(data, label, ["id"])
+    non_empty_string(record.get("id"), f"{label} id")
+
+
+def team_mode_value(data: dict, label: str) -> None:
+    record = exact_record(data, label, ["enabled"])
+    boolean_value(record.get("enabled"), f"{label} enabled")
+
+
+def action_cards_decision_value(data: dict, label: str) -> None:
+    record = exact_record(data, label, ["cardId", "phase", "action"], ["data"])
+    non_empty_string(record.get("cardId"), f"{label} cardId")
+    non_empty_string(record.get("phase"), f"{label} phase")
+    non_empty_string(record.get("action"), f"{label} action")
+    if record.get("data") is not None and not is_json_object(record.get("data")):
+        raise fail(f"{label} data must be a JSON object when present")
+
+
+def subagent_catalog_value(data: dict, label: str) -> None:
+    record = exact_record(data, label, ["version", "catalog"])
+    count_value(record.get("version"), f"{label} version")
+    if not is_json_object(record.get("catalog")):
+        raise fail(f"{label} catalog must be a JSON object")
+
+
 def job_tool_call_value(value: Any, label: str) -> None:
     """JobToolCall（上游 jobs/jobs/src/types.ts:16-23）：{callId, rootCallId}
     均为非空工具调用身份。"""
@@ -1316,6 +1354,16 @@ def assert_released_payload_semantics(event: dict, version: int) -> None:
         count_value(data.get("turn"), f"{label} turn")
         non_empty_string(data.get("callId"), f"{label} callId")
         presented_files_value(data.get("files"), f"{label} files")
+    elif etype == "action-cards/decision":
+        action_cards_decision_value(data, label)
+    elif etype == "environment/change":
+        environment_change_value(data, label)
+    elif etype == "subagent/catalog":
+        subagent_catalog_value(data, label)
+    elif etype == "team/mode":
+        team_mode_value(data, label)
+    elif etype == "workspace-root/change":
+        workspace_root_change_value(data, label)
     elif etype == "working-directory/change":
         working_directory_change_value(data, label)
     elif etype == "job/registered":

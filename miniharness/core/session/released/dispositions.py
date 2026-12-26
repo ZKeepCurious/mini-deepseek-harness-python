@@ -198,6 +198,13 @@ def _v4_table() -> dict[str, dict]:
     table["tool/ptc-dispatch"] = _disposition(
         ["rootCallId", "parentCallId", "subCallId", "name", "arguments", "isError", "content"],
         ["meta", "error"], ["arguments", "meta"])
+    # dsh-v0.4.0-alpha.1 same-version v4 扩展（读侧 required-on-read）：
+    table["action-cards/decision"] = _disposition(
+        ["cardId", "phase", "action"], ["data"])
+    table["environment/change"] = _disposition(["id"])
+    table["subagent/catalog"] = _disposition(["version", "catalog"], [], ["catalog"])
+    table["team/mode"] = _disposition(["enabled"])
+    table["workspace-root/change"] = _disposition(["cwd"], ["host"])
     return table
 
 

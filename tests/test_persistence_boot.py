@@ -73,9 +73,37 @@ class TestJsonl(unittest.TestCase):
             lines = path.read_text(encoding="utf-8").splitlines()
             lines[0] = json.dumps({"type": "session", "version": 0, "id": "s1"})
             (path.parent / "session.jsonl").write_text("\n".join(lines) + "\n",
-                                                       encoding="utf-8")
+                                                   encoding="utf-8")
             path.unlink()
             self.assertEqual(p.format_status("s1"), "migration-required")
+
+    def test_migrate_on_open_publish_current_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = JsonlPersistence(Path(tmp), compression="none")
+            p.append("s1", {"type": "turn/start", "seq": 0, "time": 1, "data": {"turn": 1}})
+            p.append("s1", {"type": "turn/end", "seq": 1, "time": 2,
+                              "data": {"turn": 1, "reason": {"kind": "completed"}}})
+            p.flush()
+            path = p.path_of("s1")
+            session_dir = path.parent
+            lines = path.read_text(encoding="utf-8").splitlines()
+            header = json.loads(lines[0])
+            lines[0] = json.dumps({
+                "type": "session", "version": 0, "id": "s1",
+                "createdAt": header.get("createdAt", 1), "delegationDepth": 0,
+            })
+            legacy = session_dir / "session.jsonl"
+            legacy.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            path.unlink()
+            p._paths.pop("s1", None)
+            p._cwd.pop("s1", None)
+            self.assertEqual(p.format_status("s1"), "migration-required")
+            loaded = p.load("s1")
+            self.assertEqual(len(loaded), 2)
+            self.assertEqual(p.format_status("s1"), "current")
+            current = session_dir / f"session.v{SESSION_FORMAT_VERSION}.jsonl"
+            self.assertTrue(current.is_file())
+            self.assertTrue(legacy.is_file())
 
     def test_version_mismatch_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

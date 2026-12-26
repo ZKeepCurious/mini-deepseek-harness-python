@@ -34,13 +34,17 @@ _SURFACE_EVENT_TYPES = frozenset({
 
 def _header_of(session: Any) -> dict:
     meta = dict(getattr(session, "meta", {}) or {})
-    return {
+    header = {
         "id": session.session_id,
         "createdAt": getattr(session, "created_at", None),
         "cwd": meta.get("cwd"),
         "parentSession": meta.get("parentSession"),
         "isSeeded": bool(meta.get("isSeeded")),
     }
+    origin = meta.get("origin")
+    if isinstance(origin, str) and origin != "":
+        header["origin"] = origin
+    return header
 
 
 class SessionQuery(Service):
@@ -69,15 +73,43 @@ class SessionQuery(Service):
     def _store(self):
         return self.ctx.get("sessions")
 
+    def _active_persistence(self):
+        mounted = self.ctx.get("sessionPersistence")
+        return mounted if mounted is not None else self._persistence
+
+    @staticmethod
+    def _header_from_storage_listing(raw: dict) -> dict:
+        """`JsonlPersistence.list_headers` 条目 → Session  wire header 形态。"""
+        if raw.get("type") == "session":
+            return raw
+        if raw.get("createdAt") is not None and raw.get("id") is not None:
+            return raw
+        meta = raw.get("meta") or {}
+        header: dict = {
+            "id": raw.get("id"),
+            "createdAt": raw.get("created_at") or meta.get("createdAt"),
+            "cwd": raw.get("cwd") or meta.get("cwd"),
+            "isSeeded": bool(meta.get("isSeeded")),
+            "delegationDepth": meta.get("delegationDepth", 0),
+        }
+        parent = meta.get("parentSession")
+        if parent is not None:
+            header["parentSession"] = parent
+        origin = meta.get("origin")
+        if isinstance(origin, str) and origin != "":
+            header["origin"] = origin
+        return header
+
     def _resolve(self, session_id: str):
         """返回 (events, header, live)；未知会话 → SessionQueryError。"""
         store = self._store()
         session = store.get(session_id) if store is not None else None
         if session is not None:
             return list(session.events), _header_of(session), True
-        if self._persistence is not None and hasattr(self._persistence, "load"):
+        persistence = self._active_persistence()
+        if persistence is not None and hasattr(persistence, "load"):
             try:
-                events = self._persistence.load(session_id)
+                events = persistence.load(session_id)
             except SessionQueryError:
                 raise
             except BaseException as error:
@@ -85,9 +117,9 @@ class SessionQuery(Service):
                     f"failed to read persisted session {session_id}: {error}",
                     "SESSION_QUERY_PERSISTENCE_FAILED", error) from error
             header = {"id": session_id}
-            if hasattr(self._persistence, "inspect"):
+            if hasattr(persistence, "inspect"):
                 try:
-                    header.update(self._persistence.inspect(session_id) or {})
+                    header.update(persistence.inspect(session_id) or {})
                 except BaseException:  # noqa: BLE001 - 头信息可选
                     pass
             return list(events), header, False
@@ -100,14 +132,17 @@ class SessionQuery(Service):
         if store is not None:
             for session in store.list():
                 result[session.session_id] = (_header_of(session), True)
-        if self._persistence is not None and hasattr(self._persistence, "list_headers"):
+        persistence = self._active_persistence()
+        if persistence is not None and hasattr(persistence, "list_headers"):
             try:
-                headers = self._persistence.list_headers() or []
+                headers = persistence.list_headers() or []
             except BaseException:  # noqa: BLE001 - 持久化枚举失败不拖垮检索
                 headers = []
-            for header in headers:
-                if isinstance(header, dict) and header.get("id"):
-                    result.setdefault(header["id"], (header, False))
+            for raw in headers:
+                if not isinstance(raw, dict) or not raw.get("id"):
+                    continue
+                header = self._header_from_storage_listing(raw)
+                result.setdefault(header["id"], (header, False))
         return result
 
     def _ensure_indexed(self, session_id: str) -> None:
@@ -184,7 +219,18 @@ class SessionQuery(Service):
 
     def list_sessions(self) -> list[dict]:
         """列出全部候选会话（活 + 持久化）的 SessionRecord（对齐上游 listSessions）。"""
-        return [self._record(header, live) for header, live in self._candidates().values()]
+        persistence = self._active_persistence()
+        records: list[dict] = []
+        for header, live in self._candidates().values():
+            record = self._record(header, live)
+            session_id = header.get("id")
+            if (not live and persistence is not None and isinstance(session_id, str)
+                    and session_id != "" and hasattr(persistence, "format_status")):
+                status = persistence.format_status(session_id, header.get("cwd"))
+                if status is not None:
+                    record["formatStatus"] = status
+            records.append(record)
+        return records
 
     def read_surface(self, session_id: str) -> dict:
         """读取某会话当前 surface 快照（对齐上游 readSurface）。

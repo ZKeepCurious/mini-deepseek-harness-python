@@ -48,12 +48,18 @@ KNOWN_TYPES = frozenset({
     # outcome?}，冷恢复重放重建 live 状态；认领不写 outcome，丢弃式删除写
     # 'canceled'）
     "agent/inbox/spliced",
+    # 行动卡用户决策（上游 interaction/action-cards/src/types.ts SessionEventMap，
+    # log-only 非 surface）：{cardId, phase, action, data?}
+    "action-cards/decision",
     # 审批审计（上游 user-approval/src/index.ts SessionEventMap，log-only 非 surface）
     "approval/asked", "approval/decided", "approval/policy",
     # 钩子审计（上游 hook-protocol/src/types.ts SessionEventMap，log-only 非 surface）
     "hook/invoked", "hook/result",
     # LLM 重试审计（上游 llm-retry/src/index.ts SessionEventMap，log-only 非 surface）
     "llm/retry", "llm/retry-started",
+    # 会话模型选择（上游 known-event-types.ts，log-only 非 surface、整值替换）：
+    # {provider, model, reasoningEffort?}
+    "model/selection",
     # 上下文压缩（上游 compaction/compaction/src/types.ts SessionEventMap，
     # 三个事件 log-only 非 surface；surface 变更是随后带 replace surfaceOp 的
     # user/message 检查点）
@@ -76,6 +82,11 @@ KNOWN_TYPES = frozenset({
     # SessionEventMap：model-hidden、log-only 非 surface、首条权威，
     # version 2；冷恢复据此重建子会话组合）
     "subagent/descriptor",
+    # 子代理目录投标（上游 subagent/subagent/src/catalog.ts，log-only 非 surface）；
+    # mini 不产出，读侧词汇与投影一致
+    "subagent/catalog",
+    # 子代理模型授权策略（上游 subagent/model-selection-policy，log-only 非 surface）
+    "subagent/model-selection-policy",
     # 沙箱模式切换（上游 sandbox/sandbox-policy/src/session-mode.ts
     # SessionEventMap：{mode, source?: 'delegation'}，log-only 非 surface、
     # 整值替换最后一条胜出——effective = fold(events) ?? 部署默认）
@@ -102,6 +113,8 @@ KNOWN_TYPES = frozenset({
     # team/task 全量投标 {task}；team/message/queued {message}；
     # team/message/delivered {messageId, targetId}
     "team/member", "team/task", "team/message/queued", "team/message/delivered",
+    # 团队模式开关（上游 team/agent-team/src/types.ts，log-only 非 surface）：{enabled}
+    "team/mode",
     # Schedule 会话内提醒（上游 schedule/schedule/src/types.ts
     # SessionEventMap，log-only 非 surface、version 1）：唯一持久 Schedule
     # 状态；create{schedule} / delete{id} / dispatch{id[, acceptedAt]} 四形状
@@ -122,19 +135,9 @@ KNOWN_TYPES = frozenset({
     # {agentPreset}，log-only 非 surface，整值替换最后一条胜出——投影单元
     # agentPreset 的 fold 输入；init = header.agentPreset ?? null）
     "agent-preset/selected",
-    # 会话标题（上游 session/session-title/src/index.ts SessionEventMap，log-only
-    # 非 surface）：session/title {title, messageSeqs, source:{kind:'fallback'|'provider'|
-    # 'user', provider?, model?}}——标题状态是 durable 会话事件，整值替换最后一条胜出；
-    # session/title-llm-request 是 LLM 标题生成请求的审计（titleProvider/messageSeqs/
-    # route/system/messages/maxTokens）
-    "session/title", "session/title-llm-request",
-    # 权限预设选择（上游 interaction/permission-presets/src/index.ts
-    # SessionEventMap：{preset}，log-only 非 surface，整值替换最后一条胜出——permissions
-    # 投影的 fold 输入）
-    "permission/preset",
-    # 会话级人工反馈（上游 feedback/command-feedback/src/types.ts SessionEventMap：
-    # {text?, category?}，log-only 非 surface、独立 append-only 事实）
-    "feedback/record",
+    # 工作区执行环境选择（上游 session/session-environment/src/index.ts，log-only
+    # 非 surface）：{id}，最新值决定跟随对象
+    "environment/change",
     # 会话日志投递确认（上游 session-log-deepseek/src/index.ts SessionEventMap 的
     # 读侧词汇 + known-event-types.ts:54 登记）：{version, watermark}，log-only 非
     # surface、最后一条胜出；mini session_log_deepseek 模块据此推进已接受水位
@@ -150,6 +153,11 @@ KNOWN_TYPES = frozenset({
     # surface）：{cwd}——header.cwd（不可变项目身份）与「当前执行目录」分离后，
     # 后者由本事件持久化（投影单元 workingDirectory 的 fold 输入）。
     "working-directory/change",
+    # 工作区根/执行主机目录（上游 session/working-directory，V4 增量；log-only 非
+    # surface）：{cwd, host?:{id,cwd}}——与 header.cwd 身份分离的执行根
+    "workspace-root/change",
+    # DeepSeek 搜索 LLM 审计（上游 web/web-search-deepseek，log-only 非 surface）
+    "web/deepseek-search-llm-request",
     # 作业注册/结算（上游 jobs/jobs/src/types.ts SessionEventMap，
     # dsh-v0.2.1-rc.2 新增、两条均 required-on-read；log-only 非 surface，
     # 由 registry 在 owner 会话发射）：registered {jobId, owner, kind, label,
