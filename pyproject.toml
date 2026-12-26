@@ -30,12 +30,9 @@ miniharness = "miniharness.cli:main"
 [project.optional-dependencies]
 web = ["fastapi>=0.110", "uvicorn>=0.29", "websockets>=12", "requests-toolbelt>=1.0"]
 
-[tool.setuptools.package-dir]
-"superagent" = "superagent/superagent"
-
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["miniharness*", "superagent*"]
+include = ["miniharness*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "miniharness.core.version.__version__" }
