@@ -207,6 +207,7 @@ class LocalJobRegistry:
         job: dict = {
             "id": task_id,
             "toolCall": tool_call,
+            "foreground": bool(spec.get("foreground")),
             "kind": kind,
             "label": label,
             "outputLimitBytes": limit,
@@ -269,6 +270,26 @@ class LocalJobRegistry:
             self._view(j) for j in self._store.values()
             if j["owner"] is None or j["owner"] == session
         ]
+
+    def list_roster(self, caller: Any = None) -> list[dict]:
+        """UI / job/list 名册：隐藏仍附着前台的 running 作业（对齐 job-controller rows）。"""
+        session = self._caller_session(caller)
+        views: list[dict] = []
+        for job in self._store.values():
+            if job["owner"] is not None and job["owner"] != session:
+                continue
+            if job.get("foreground") and job["status"] in ("running", "stopping"):
+                continue
+            views.append(self._view(job))
+        return views
+
+    def detach(self, task_id: str, caller: Any = None) -> None:
+        """将前台附着作业切到名册可见（`job/detach`）。"""
+        job = self._expect(task_id, caller)
+        if not job.get("foreground"):
+            return
+        job["foreground"] = False
+        self._emit({"type": "progress", "job": self._view(job)}, job["owner_agent"])
 
     def get(self, task_id: str, caller: Any = None) -> dict:
         """非消耗性投影；未知/外会话作业 fail loud。"""

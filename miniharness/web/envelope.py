@@ -73,6 +73,8 @@ RPC_ERROR_CODES = frozenset({
     "gateway/uplink-overflow",
     "job/not-found",
     "llm/model-discovery-rejected",
+    "models/provider-credentials-unavailable",
+    "models/provider-models-unavailable",
     "session/agent-busy",
     "session/attachment-invalid",
     "session/conflict",

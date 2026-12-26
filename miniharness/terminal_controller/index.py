@@ -17,10 +17,12 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from ..core.scope import Context, Service
 from ..core.working_cwd import working_directory_of
+from ..workspace import directory_resource_paths_for_session
 from ..terminal.types import Cancellation
 from .shells import discover_shells, resolve_shell
 from .terminal import BrowserTerminal
@@ -69,6 +71,7 @@ class TerminalController(Service):
         self._resolve_shell = resolve_shell_fn or resolve_shell
         self._discover_shells = discover_shells_fn or discover_shells
         self._owners: dict[str, _OwnedSession] = {}
+        self._roster_versions: dict[str, int] = {}
         self._lifetime = Cancellation()
         super().__init__(ctx, "terminalController")
         self._mode_fence_dispose = self._install_mode_fence()
@@ -128,6 +131,18 @@ class TerminalController(Service):
         return ([t.info for t in owner.terminals.values()]
                 + [a["info"] for a in owner.allocations.values()])
 
+    def roster_version(self, session_id: str) -> int:
+        return self._roster_versions.get(session_id, 0)
+
+    def _bump_roster(self, session_id: str) -> None:
+        self._roster_versions[session_id] = self.roster_version(session_id) + 1
+
+    def watch(self, session_id: str) -> "TerminalRosterWatch":
+        return TerminalRosterWatch(self, session_id)
+
+    def hand_back(self, agent: Any, id: str, confirmed: bool) -> str:
+        return self._terminal(agent, id).hand_back(confirmed)
+
     def retain(self, session_id: str, id: str) -> Any:
         """为一次物理 Remote 流持有终端，不激活 Agent、不取输入控制（index.ts:198）。
 
@@ -161,6 +176,7 @@ class TerminalController(Service):
         terminal = self._spawn(agent, owner, request, signal)
         owner.allocations.pop(request["id"], None)
         owner.terminals[request["id"]] = terminal
+        self._bump_roster(agent.id)
         return terminal.info
 
     def attach(self, agent: Any, id: str, signal=None,
@@ -179,6 +195,7 @@ class TerminalController(Service):
         if len(trimmed) == 0 or len(title) > 120:
             raise RuntimeError("Terminal title must contain 1–120 characters")
         self._terminal(agent, id).rename(trimmed)
+        self._bump_roster(agent.id)
 
     def close(self, agent: Any, id: str) -> None:
         """对未来的创建封闭该身份并杀掉其进程范围；重复关闭成功。"""
@@ -188,12 +205,17 @@ class TerminalController(Service):
         if terminal is not None:
             terminal.close()
             owner.terminals.pop(id, None)
+            self._bump_roster(agent.id)
             return
         allocation = owner.allocations.get(id)
         if allocation is None:
             return
         allocation["handle"].terminate()
         owner.allocations.pop(id, None)
+        self._bump_roster(agent.id)
+
+    def on_terminal_state_change(self, session_id: str) -> None:
+        self._bump_roster(session_id)
 
     # ---------- owner / 拆解 ----------
 
@@ -252,6 +274,7 @@ class TerminalController(Service):
 
     def _spawn(self, agent: Any, owner: _OwnedSession, request: dict, signal) -> BrowserTerminal:
         environment = self.environment(agent, signal)
+        spawn_cwd = self._resolve_spawn_cwd(agent, request, environment["cwd"])
         shell_path = request.get("shellPath")
         if shell_path is None:
             shell = self._resolve_shell(self.config["shell"], signal)
@@ -264,19 +287,23 @@ class TerminalController(Service):
         # （index.ts:151「without Agent sandbox or approval restrictions」）。
         argv = [shell["path"], *shell["args"]]
         handle = self._spawn_terminal({
-            "argv": argv, "cwd": environment["cwd"], "cols": request["cols"],
+            "argv": argv, "cwd": spawn_cwd, "cols": request["cols"],
             "rows": request["rows"], "terminalType": TERMINAL_TYPE,
             "env": {"DSH_SESSION_ID": agent.id},
             "graceMs": self.config["disposeGraceMs"], "signal": signal,
         })
         info = {"id": request["id"], "title": shell["name"], "shell": shell,
-                "cwd": environment["cwd"], "cols": request["cols"], "rows": request["rows"],
-                "state": "running", "exitCode": None}
+                "cwd": spawn_cwd, "cols": request["cols"], "rows": request["rows"],
+                "state": "running", "exitCode": None,
+                "origin": "user", "control": "user", "agentReleased": False}
         owner.allocations[request["id"]] = {"handle": handle, "info": info}
         try:
             self._throw_if_aborted(signal)
-            return BrowserTerminal(handle, info, self.config["scrollback"],
-                                   self.config["maxBufferedBytes"])
+            terminal = BrowserTerminal(handle, info, self.config["scrollback"],
+                                       self.config["maxBufferedBytes"])
+            terminal.info = {**terminal.info, "sessionId": agent.id}
+            terminal._roster_notify = lambda: self._bump_roster(agent.id)
+            return terminal
         except Exception as error:
             owner.allocations[request["id"]]["info"] = {
                 **info, "state": "failed", "error": str(error)}
@@ -299,6 +326,28 @@ class TerminalController(Service):
         if id in owner.closed_ids:
             raise TerminalUnavailable("Terminal was closed in this Session")
 
+    def _resolve_spawn_cwd(self, agent: Any, request: dict, default_cwd: str | None) -> str:
+        """解析 create 起始目录：缺省为会话工作目录；显式 cwd 须在环境 dir 根内。"""
+        requested = request.get("cwd")
+        if requested is None or (isinstance(requested, str) and requested.strip() == ""):
+            if default_cwd is None:
+                raise RuntimeError("Session has no working directory for terminal spawn")
+            return default_cwd
+        if not isinstance(requested, str):
+            raise ValueError("Invalid terminal cwd")
+        cwd = _normalize_host_path(requested)
+        roots = directory_resource_paths_for_session(self.ctx.get("workspaces"), agent.id)
+        if roots:
+            if not any(_path_within_root(cwd, root) for root in roots):
+                raise RuntimeError(
+                    "Selected cwd is outside the workspace environment directories")
+            return cwd
+        if default_cwd is None:
+            raise RuntimeError("Session has no working directory for terminal spawn")
+        if cwd != _normalize_host_path(default_cwd):
+            raise RuntimeError("Selected cwd is outside the Session working directory")
+        return cwd
+
     def _dimensions(self, cols: Any, rows: Any) -> None:
         if (not _is_safe_int(cols) or cols < 2 or cols > self.config["maxCols"]
                 or not _is_safe_int(rows) or rows < 1 or rows > self.config["maxRows"]):
@@ -319,6 +368,33 @@ class TerminalController(Service):
 
 def _is_safe_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _normalize_host_path(path: str) -> str:
+    return os.path.realpath(os.path.abspath(path))
+
+
+def _path_within_root(path: str, root: str) -> bool:
+    path_n = _normalize_host_path(path)
+    root_n = _normalize_host_path(root)
+    if os.name == "nt":
+        path_n = path_n.casefold()
+        root_n = root_n.casefold()
+    return path_n == root_n or path_n.startswith(root_n + os.sep)
+
+
+class TerminalRosterWatch:
+    """`terminal/watch` 代次：暴露 roster 版本供流层轮询。"""
+
+    def __init__(self, controller: TerminalController, session_id: str):
+        self._controller = controller
+        self._session_id = session_id
+
+    def snapshot(self) -> list[dict]:
+        return self._controller.list(self._session_id)
+
+    def version(self) -> int:
+        return self._controller.roster_version(self._session_id)
 
 
 def _aggregate(failures: list, message: str) -> Exception:

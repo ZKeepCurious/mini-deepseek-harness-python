@@ -100,10 +100,13 @@ class StreamInvocation:
     """
 
     def __init__(self, endpoint: str, uplink: UplinkInbox | None, signal,
-                 codec=None, uplink_window: dict | None = None):
+                 codec=None, uplink_window: dict | None = None,
+                 principal: dict | None = None, args: dict | None = None):
         self.endpoint = endpoint
         self.signal = signal
         self.uplink_window = uplink_window
+        self.principal = principal if principal is not None else {"kind": "owner"}
+        self.args = dict(args or {})
         self._uplink = uplink
         self._codec = codec
         self._items: UplinkItems | None = None
@@ -141,11 +144,14 @@ def release_uplink(uplink: Any) -> None:
 
 async def _with_uplink(stream: Any, invocation: StreamInvocation):
     """代理一条流，结束时释放它的上行（上游 `invocation.close()` 的释放点）。"""
-    try:
-        async for value in stream:
-            yield value
-    finally:
-        invocation.close()
+    from ..invocation_context import gateway_invocation
+
+    with gateway_invocation(invocation.endpoint, invocation.principal, invocation.args):
+        try:
+            async for value in stream:
+                yield value
+        finally:
+            invocation.close()
 
 
 class GatewayStreams:
@@ -186,6 +192,7 @@ class GatewayStreams:
             "session/observeState": "observe_state",
             "session/control": "control",
             "terminal/retain": "terminal_retain",
+            "terminal/watch": "terminal_watch",
             "terminal/attach": "terminal_attach",
             "workspace/follow": "workspace_follow",
             "workspaceFiles/changes": "workspace_changes",
@@ -211,7 +218,7 @@ class GatewayStreams:
         return self._uplink_codecs
 
     def open_stream(self, endpoint: str, payload: Any, uplink: Any = None, signal=None,
-                    uplink_window: dict | None = None):
+                    uplink_window: dict | None = None, principal: dict | None = None):
         """按 endpoint 打开一个流：返回 async 生成器（帧 value 序列）。
 
         @param payload - open 帧的 payload（`{args: ...}`，各 endpoint 自校验）。
@@ -224,7 +231,11 @@ class GatewayStreams:
             `StreamInvocation.uplink_window` 供领域方法公布。
         @raises EventSourceFailure / RemoteStreamError。
         """
+        from ..invocation_context import gateway_invocation
+        from .gateway_access import gate_remote_access, normalize_principal
+
         endpoint = canonical_endpoint(endpoint)
+        principal = normalize_principal(principal)
         kind = self.stream_kinds().get(endpoint)
         if kind is None:
             # 未知 endpoint：上游 gateway 报 invocation-unavailable（index.ts:660
@@ -245,9 +256,16 @@ class GatewayStreams:
         except BoundaryReject as error:
             raise RemoteStreamError(
                 error.code, boundary_error_message(endpoint, error.message)) from error
+        try:
+            gate_remote_access(self.ctx, principal, endpoint, payload["args"])
+        except Exception as error:
+            code = getattr(error, "code", None)
+            if code == "remote-access/denied":
+                raise RemoteStreamError(code, str(error)) from error
+            raise
         invocation = StreamInvocation(
             endpoint, uplink, signal, self._uplink_codecs.get(endpoint),
-            uplink_window)
+            uplink_window, principal, payload["args"])
         if kind == "follow":
             return _with_uplink(self._follow(payload["args"], invocation), invocation)
         if kind == "observe_event":
@@ -260,6 +278,9 @@ class GatewayStreams:
         if kind == "terminal_retain":
             return _with_uplink(
                 self._terminal_retain(payload["args"], invocation), invocation)
+        if kind == "terminal_watch":
+            return _with_uplink(
+                self._terminal_watch(payload["args"], invocation), invocation)
         if kind == "terminal_attach":
             return _with_uplink(
                 self._terminal_attach(payload["args"], invocation), invocation)
@@ -345,6 +366,27 @@ class GatewayStreams:
             subscription.close()
 
     # ---------- terminal/retain（窗口持有流） ----------
+
+    async def _terminal_watch(self, args: dict, invocation: StreamInvocation):
+        """`terminal/watch`：会话终端名册全量替换流（对齐 index.ts watch）。"""
+        controller = self.api.ctx.get("terminalController")
+        if controller is None:
+            raise RemoteStreamError(
+                "gateway/invocation-unavailable",
+                "typert gateway: terminal/watch: terminal namespace is not mounted")
+        session_id = args.get("sessionId")
+        watch = controller.watch(session_id)
+        signal = invocation.signal
+        version = watch.version()
+        yield watch.snapshot()
+        while True:
+            if signal is not None and getattr(signal, "cancelled", lambda: False)():
+                return
+            new_version = watch.version()
+            if new_version != version:
+                version = new_version
+                yield watch.snapshot()
+            await asyncio.sleep(TERMINAL_FOLLOW_POLL)
 
     async def _terminal_retain(self, args: dict, invocation: StreamInvocation):
         """`terminal/retain`：一条物理 Remote 流为一个终端身份持窗（不激活 Agent）。
@@ -451,13 +493,20 @@ class GatewayStreams:
             raise RemoteStreamError(
                 "gateway/invocation-unavailable",
                 "typert gateway: workspace/follow: workspace namespace is not mounted")
+        from .access_filter import (
+            filter_workspace_baseline_frame,
+            filter_workspace_follow_frame,
+        )
+
+        access = self.api.ctx.get("remoteAccess")
         follow = controller.follow()
         try:
-            yield follow.baseline
+            yield filter_workspace_baseline_frame(access, follow.baseline)
             while True:
                 frame = follow.pop()
                 if frame is not None:
-                    yield frame
+                    if filter_workspace_follow_frame(access, frame):
+                        yield frame
                     continue
                 await asyncio.sleep(TERMINAL_FOLLOW_POLL)
         finally:
@@ -548,7 +597,7 @@ class GatewayStreams:
             {"owners": "all"}, on_event)
         signal = invocation.signal
         try:
-            yield {"type": "rows", "jobs": registry.list(session_id)}
+            yield {"type": "rows", "jobs": registry.list_roster(session_id)}
             while True:
                 await self._wait_or_poll(waiter, signal)
                 if self._is_aborted(signal):
@@ -558,7 +607,7 @@ class GatewayStreams:
                 await asyncio.sleep(self.JOB_FLUSH_MS)
                 if self._is_aborted(signal):
                     return
-                yield {"type": "rows", "jobs": registry.list(session_id)}
+                yield {"type": "rows", "jobs": registry.list_roster(session_id)}
         finally:
             unsubscribe()
 
@@ -676,16 +725,14 @@ class GatewayStreams:
     # ---------- account/watch（安全账户投影流） ----------
 
     async def _remote_access_follow(self, invocation: StreamInvocation):
-        """`remoteAccess/follow`：owner 代次只发 baseline 后保持到取消（上游 owner 分支）。"""
+        """`remoteAccess/follow`：按 principal 推送 baseline 与 grants 增量。"""
         service = self.ctx.get("remoteAccess")
         if service is None:
             raise RemoteStreamError(
                 "gateway/invocation-unavailable",
                 "typert gateway: remoteAccess/follow: remoteAccess namespace is not mounted")
-        signal = invocation.signal
-        yield service.snapshot_for({"kind": "owner"})
-        while not self._is_aborted(signal):
-            await asyncio.sleep(FOLLOW_POLL_INTERVAL)
+        async for frame in service.follow(invocation.signal, invocation.principal):
+            yield frame
 
     async def _account_watch(self, invocation: StreamInvocation):
         """`account/watch`：当前投影一帧，之后每次投影变化一帧（上游 account-controller）。

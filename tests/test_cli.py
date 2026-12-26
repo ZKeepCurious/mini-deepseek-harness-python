@@ -80,11 +80,11 @@ class TestLauncherFlags(unittest.TestCase):
                                           env={"DSH_HOME": home, "MINIHARNESS_HOME": home})
                 self.assertEqual(code, None)
                 self.assertEqual(run_web_mock.call_count, 1)
-                adapter, tools, ctx = run_web_mock.call_args.args
-                self.assertIsNotNone(adapter)
-                self.assertIsNotNone(tools)
-                self.assertIsNotNone(ctx)
-                ctx.dispose()
+                api = run_web_mock.call_args.args[0]
+                self.assertIsNotNone(api.adapter)
+                self.assertIsNotNone(api.tools)
+                self.assertIsNotNone(api.ctx)
+                api.ctx.dispose()
 
     # ---- P2-17：--host / --port 显式监听参数 ----
 

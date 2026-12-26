@@ -27,6 +27,8 @@ class _FakeWs:
     def close(self, code=1000, reason=""):
         self.closed = code
         self.closed_reason = reason
+        # 解阻塞 run() 里挂着的 Queue.get（对齐真实 WS close → disconnect）
+        self.input.put_nowait({"type": "websocket.disconnect"})
         return _noop()
 
 
@@ -53,7 +55,8 @@ class _FakeGateway:
         self.uplinks = []
         self.windows = []
 
-    def open_stream(self, endpoint, payload, uplink=None, signal=None, uplink_window=None):
+    def open_stream(self, endpoint, payload, uplink=None, signal=None,
+                    uplink_window=None, principal=None):
         self.opened.append((endpoint, payload))
         self.uplinks.append(uplink)
         self.windows.append(uplink_window)
@@ -195,7 +198,7 @@ class MuxConnectionTest(unittest.TestCase):
                                 "text": json.dumps({"type": "open", "streamId": "s1",
                                                     "endpoint": "e", "payload": {}})})
             conn = RemoteStreamMuxConnection(gateway, ws)
-            await conn.run()
+            await asyncio.wait_for(conn.run(), timeout=2.0)
             return (ws.closed, ws.sent)
         closed, _ = self._run(go())
         self.assertEqual(closed, 1008)
@@ -325,7 +328,8 @@ class MuxUplinkTest(unittest.TestCase):
             ws = _FakeWs()
             released = []
 
-            def open_stream(endpoint, payload, uplink=None, signal=None, uplink_window=None):
+            def open_stream(endpoint, payload, uplink=None, signal=None,
+                            uplink_window=None, principal=None):
                 released.append(uplink)
                 uplink.release()
                 return _never()

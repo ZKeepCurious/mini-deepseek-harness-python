@@ -29,6 +29,7 @@ from .stream_protocol import is_remote_json_value
 
 __all__ = [
     "DEFAULT_STREAM_INBOX_BYTES",
+    "DEFAULT_STREAM_OUTBOX_BYTES",
     "UplinkDecodeError",
     "UplinkInbox",
     "UplinkItems",
@@ -38,6 +39,10 @@ __all__ = [
 #: 一条逻辑流可缓冲的上行帧字节上限（gateway Config `streamInboxBytes`
 #: @default 262144，index.ts:137/148/203）。
 DEFAULT_STREAM_INBOX_BYTES = 262_144
+
+#: 一条 WebSocket 连接上已排队、尚未写完的下行帧字节上限（gateway Config
+#: `streamOutboxBytes` @default 1048576，index.ts:150/167）；超限则暂停各源流读取。
+DEFAULT_STREAM_OUTBOX_BYTES = 1_048_576
 
 
 class UplinkViolation(RuntimeError):

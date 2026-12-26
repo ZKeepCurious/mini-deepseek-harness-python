@@ -339,6 +339,49 @@ class TestSessionList(WebApiTest):
         self.assertEqual(len(items), 2)
         self.assertGreaterEqual(items[0]["updatedAt"], items[1]["updatedAt"])
 
+    def test_list_includes_persisted_only_session(self):
+        """sessionQuery + sessionPersistence 冷行（不在 store）须出现在 sidebar 列表。"""
+        session_id = "session-disk-list"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        pers = JsonlPersistence(Path(tmp.name), compression="none")
+        pers.declare(
+            session_id,
+            {"cwd": CWD, "isSeeded": False, "delegationDepth": 0},
+            created_at=5000,
+            cwd=CWD,
+        )
+        pers.append(session_id, {"type": "turn/start", "seq": 0, "time": 5000,
+                                 "data": {"turn": 1}})
+        pers.append(
+            session_id,
+            {
+                "type": "user/message",
+                "seq": 1,
+                "time": 5001,
+                "data": {
+                    "message": {
+                        "id": "m-disk",
+                        "role": "user",
+                        "content": [{"type": "text", "text": "disk-only"}],
+                        "source": {"kind": "user"},
+                    },
+                    "turn": {"start": {"kind": "user"}},
+                },
+                "surfaceOp": "append",
+            },
+        )
+        pers.flush()
+        self.ctx.provide("sessionPersistence", pers)
+        self.assertIsNone(self.api.store.get(session_id))
+        items = self._value(self.api.dispatch("session.list", "rid", {}))["items"]
+        row = next(item for item in items if item["sessionId"] == session_id)
+        self.assertIs(row["agentAvailable"], False)
+        self.assertIs(row["running"], False)
+        self.assertIs(row["blank"], False)
+        self.assertEqual(row["cwd"], CWD)
+        self.assertEqual(row["updatedAt"], 5001)
+
 
 class TestSessionProjections(WebApiTest):
     def test_projections_live_session_is_sequenced(self):
@@ -393,6 +436,28 @@ class TestSessionSearch(WebApiTest):
         self.assertLessEqual(len(hit["snippet"]), SESSION_SEARCH_SNIPPET_LENGTH)
         self.assertIn("needle", hit["snippet"])
 
+    def test_search_skips_subagent_origin(self):
+        sub = self.api.store.create("sub-only", {"meta": {"cwd": CWD, "origin": "subagent"}})
+        sub.append(
+            "user/message",
+            {"content": [{"type": "text", "text": "subagent-unique-token-xyz"}]},
+            surfaceOp="append",
+        )
+        value = self._value(self.api.dispatch(
+            "session.search", "rid", {"query": "subagent-unique-token-xyz"}))
+        self.assertEqual(value["items"], [])
+
+    def test_search_skips_missing_cwd(self):
+        orphan = self.api.store.create("no-cwd", {"meta": {}})
+        orphan.append(
+            "user/message",
+            {"content": [{"type": "text", "text": "orphan-search-token-zzz"}]},
+            surfaceOp="append",
+        )
+        value = self._value(self.api.dispatch(
+            "session.search", "rid", {"query": "orphan-search-token-zzz"}))
+        self.assertEqual(value["items"], [])
+
 
 class _BadgeFake(FakeLlmAdapter):
     def available_models(self):
@@ -407,7 +472,7 @@ class _BadgeFake(FakeLlmAdapter):
 class TestSessionSelectModel(WebApiTest):
     def test_catalog_advertises_adapter_route(self):
         session_id = self._value(self._create())["sessionId"]
-        value = self._value(self.api.dispatch("session.modelCatalog", "rid", {}))
+        value = self._value(self.api.dispatch("models.catalog", "rid", {}))
         self.assertEqual(value["default"], {"provider": "fake", "model": "fake-model"})
         self.assertEqual(value["routableProviders"], ["fake"])
         self.assertEqual(
@@ -421,7 +486,7 @@ class TestSessionSelectModel(WebApiTest):
         ctx = Context(name="web-api-badge")
         self.addCleanup(ctx.dispose)
         api = WebApi(ctx, _BadgeFake())
-        catalog = self._value(api.dispatch("session.modelCatalog", "rid", {}))
+        catalog = self._value(api.dispatch("models.catalog", "rid", {}))
         self.assertEqual(catalog["groups"][0]["models"][0]["badge"]["text"]["en"], "New")
         discovered = self._value(api.dispatch("llm.discoverModels", "rid", {
             "settingsNs": "credentials",
@@ -435,7 +500,7 @@ class TestSessionSelectModel(WebApiTest):
         self.addCleanup(ctx.dispose)
         install_agent_default_model(ctx, provider="fake", model="preferred")
         api = WebApi(ctx, _fake())
-        value = self._value(api.dispatch("session.modelCatalog", "rid", {}))
+        value = self._value(api.dispatch("models.catalog", "rid", {}))
         self.assertEqual(value["default"],
                          {"provider": "fake", "model": "preferred"})
 
@@ -482,8 +547,8 @@ class TestSessionSelectModel(WebApiTest):
         # dsh-v0.2.0-rc.2：上游 initializeDefaultModel 经 hasProviderApiKey 要求
         # settings + credentials 服务在场；本部署未挂 → provider-credentials-unavailable。
         error = self._error(self.api.dispatch(
-            "session.initializeDefaultModel", "rid", {}))
-        self.assertEqual(error["code"], "session/provider-credentials-unavailable")
+            "models.initializeDefaultModel", "rid", {}))
+        self.assertEqual(error["code"], "models/provider-credentials-unavailable")
 
     def test_initialize_default_model_no_account_provider(self):
         # 挂了 settings + credentials，但无账户 provider 目录 → provider-models-unavailable
@@ -494,22 +559,46 @@ class TestSessionSelectModel(WebApiTest):
         install_settings(self.ctx, path=_os.path.join(tmp, "settings.json"))
         self.ctx.provide("credentials", object())
         error = self._error(self.api.dispatch(
-            "session.initializeDefaultModel", "rid", {}))
-        self.assertEqual(error["code"], "session/provider-models-unavailable")
+            "models.initializeDefaultModel", "rid", {}))
+        self.assertEqual(error["code"], "models/provider-models-unavailable")
         self.assertEqual(error["details"]["provider"], "deepseek-account")
+
+    def test_initialize_default_model_noop_when_api_key_configured(self):
+        import os
+        import tempfile
+        from miniharness.seams.credentials_local import (
+            LocalCredentialProvider,
+            install_credentials,
+        )
+        from miniharness.settings import install_settings
+
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        install_settings(self.ctx, path=os.path.join(tmp, "settings.json"))
+        self.ctx.get("settings").register(
+            "credentials",
+            defaults={"apiKeyEnv": "FAKE_LLM_API_KEY"},
+            secrets=[],
+        )
+        cred = LocalCredentialProvider(filename=os.path.join(tmp, "credentials.json"))
+        install_credentials(self.ctx, cred)
+        cred.set("FAKE_LLM_API_KEY", "key")
+        before = self.ctx.get("agentDefaultModel").current_selection()
+        self._value(self.api.dispatch("models.initializeDefaultModel", "rid", {}))
+        self.assertEqual(self.ctx.get("agentDefaultModel").current_selection(), before)
 
 
 class TestWorkspacePath(WebApiTest):
     def test_can_open_never(self):
         self.assertIs(self._value(self.api.dispatch(
-            "session.canOpenWorkspacePath", "rid", {})), False)
+            "desktopFiles.canOpen", "rid", {})), False)
 
     def test_open_requires_path(self):
-        error = self._error(self.api.dispatch("session.openWorkspacePath", "rid", {}))
+        error = self._error(self.api.dispatch("desktopFiles.open", "rid", {}))
         self.assertEqual(error["code"], "gateway/arguments-invalid")
 
     def test_open_always_internal(self):
-        error = self._error(self.api.dispatch("session.openWorkspacePath", "rid",
+        error = self._error(self.api.dispatch("desktopFiles.open", "rid",
                                               {"path": CWD}))
         self.assertEqual(error["code"], "gateway/internal")
 
@@ -553,6 +642,29 @@ class TestSessionFork(WebApiTest):
         self.assertIs(child.is_seeded, True)
         self.assertGreaterEqual(child.inherited_event_count, user["seq"] + 1)
 
+    def test_fork_message_before_user_message(self):
+        session_id = self._value(self._create())["sessionId"]
+        session = self.api.store.get(session_id)
+        session.append("turn/start", {"turn": 1})
+        session.append("step/start", {"turn": 1, "step": 1})
+        session.append(
+            "user/message",
+            {"message": {"id": "m-fork-a"}, "turn": {"start": {"kind": "user"}}},
+            surfaceOp="append",
+        )
+        session.append(
+            "user/message",
+            {"message": {"id": "m-fork-b"}, "turn": {"start": {"kind": "user"}}},
+            surfaceOp="append",
+        )
+        value = self._value(self.api.dispatch("session.fork", "rid", {
+            "sessionId": session_id,
+            "forkCut": {"kind": "message-before", "messageId": "m-fork-b"},
+        }))
+        child = self.api.store.get(value["sessionId"])
+        self.assertIsNotNone(child)
+        self.assertIs(child.is_seeded, True)
+
     def test_fork_no_completed_turn(self):
         session_id = self._value(self._create())["sessionId"]
         error = self._error(self.api.dispatch("session.fork", "rid",
@@ -582,6 +694,37 @@ class TestSessionFork(WebApiTest):
             "sessionId": session_id, "atSeq": -3}))
         self.assertEqual(error["code"], "gateway/bad-request")
 
+    def test_fork_incomplete_turn_default_cut_unavailable(self):
+        session_id = self._value(self._create())["sessionId"]
+        session = self.api.store.get(session_id)
+        session.append("turn/start", {"turn": 1})
+        session.append(
+            "user/message",
+            {"message": {"id": "m-crash"}, "turn": {"start": {"kind": "user"}}},
+            surfaceOp="append",
+        )
+        error = self._error(self.api.dispatch("session.fork", "rid",
+                                              {"sessionId": session_id}))
+        self.assertEqual(error["code"], "session/fork-unavailable")
+        self.assertIn("no completed turn", error["message"])
+
+    def test_fork_latest_started_open_turn(self):
+        session_id = self._value(self._create())["sessionId"]
+        session = self.api.store.get(session_id)
+        session.append("turn/start", {"turn": 1})
+        session.append(
+            "user/message",
+            {"message": {"id": "m-open"}, "turn": {"start": {"kind": "user"}}},
+            surfaceOp="append",
+        )
+        value = self._value(self.api.dispatch("session.fork", "rid", {
+            "sessionId": session_id,
+            "forkCut": {"kind": "latest-started"},
+        }))
+        child = self.api.store.get(value["sessionId"])
+        self.assertIsNotNone(child)
+        self.assertGreaterEqual(child.inherited_event_count, 2)
+
 
 class TestSessionForkMigration(WebApiTest):
     """`allowMigration` + `session/migration-required` 预检（上游 index.ts:444-450）。"""
@@ -595,7 +738,11 @@ class TestSessionForkMigration(WebApiTest):
         pers.flush()
         path = pers.path_of(session_id)
         lines = path.read_text(encoding="utf-8").splitlines()
-        lines[0] = json.dumps({"type": "session", "version": 0, "id": session_id})
+        header = json.loads(lines[0])
+        lines[0] = json.dumps({
+            "type": "session", "version": 0, "id": session_id,
+            "createdAt": header.get("createdAt", 1), "delegationDepth": 0,
+        })
         (path.parent / "session.jsonl").write_text("\n".join(lines) + "\n",
                                                    encoding="utf-8")
         path.unlink()
@@ -619,6 +766,26 @@ class TestSessionForkMigration(WebApiTest):
         value = self._value(self.api.dispatch("session.fork", "rid", {
             "sessionId": session_id, "allowMigration": False}))
         self.assertIsNotNone(self.api.store.get(value["sessionId"]))
+
+    def test_cold_fork_migrates_legacy_storage(self):
+        session_id = "session-legacy-fork"
+        self._store_legacy_session(session_id)
+        pers = self.ctx.get("sessionPersistence")
+        pers._paths.pop(session_id, None)
+        pers._cwd.pop(session_id, None)
+        legacy_path = next(pers.root.rglob("session.jsonl"))
+        legacy_dir = legacy_path.parent
+        lines = legacy_path.read_text(encoding="utf-8").splitlines()
+        lines.append(json.dumps({
+            "type": "turn/end", "seq": 1, "time": 2,
+            "data": {"turn": 1, "reason": {"kind": "completed"}},
+        }))
+        legacy_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertIsNone(self.api.store.get(session_id))
+        value = self._value(self.api.dispatch("session.fork", "rid", {
+            "sessionId": session_id}))
+        self.assertIsNotNone(self.api.store.get(value["sessionId"]))
+        self.assertEqual(pers.format_status(session_id), "current")
 
     def test_allow_migration_must_be_boolean(self):
         error = self._error(self.api.dispatch("session.fork", "rid", {
@@ -736,7 +903,20 @@ class TestSessionUpdateQueue(WebApiTest):
         self.assertEqual(error["details"], {"itemId": "stale"})
 
 
-class TestSessionPage(WebApiTest):
+class TestSessionResumeQueue(WebApiTest):
+    def test_resume_queue_accepted(self):
+        session_id = self._value(self._create())["sessionId"]
+        value = self._value(self.api.dispatch("session/resumeQueue", "rid", {
+            "sessionId": session_id}))
+        self.assertEqual(value, {"accepted": True})
+
+    def test_resume_queue_unknown_session(self):
+        error = self._error(self.api.dispatch("session/resumeQueue", "rid", {
+            "sessionId": "session-nope"}))
+        self.assertEqual(error["code"], "session/not-found")
+
+
+class TestSessionEvents(WebApiTest):
     def _append(self, session_id, type_, surface_op="append", source_event_seqs=None,
                 **data):
         session = self.api.store.get(session_id)
@@ -762,7 +942,7 @@ class TestSessionPage(WebApiTest):
         self._append("session-h", "assistant/message", message={"id": "m2"})
         self._append("session-h", "user/message", message={"id": "m3"})
         last = self.api.store.get("session-h").seq - 1
-        value = self._value(self.api.dispatch("session.page", "rid", {
+        value = self._value(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": last,
             "maxMessages": 1}))
         self.assertEqual(len(value["records"]), 1)
@@ -775,7 +955,7 @@ class TestSessionPage(WebApiTest):
         self._append("session-h", "user/message", message={"id": "m1"})
         self._append("session-h", "assistant/message", message={"id": "m2"})
         last = self.api.store.get("session-h").seq - 1
-        value = self._value(self.api.dispatch("session.page", "rid", {
+        value = self._value(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": last}))
         self.assertEqual(len(value["records"]), 2)
         self.assertFalse(value["hasMore"])
@@ -786,7 +966,7 @@ class TestSessionPage(WebApiTest):
         self._append("session-h", "assistant/message", message={"id": "m2"})
         self._append("session-h", "user/message", message={"id": "m3"})
         last = self.api.store.get("session-h").seq - 1
-        value = self._value(self.api.dispatch("session.page", "rid", {
+        value = self._value(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": 2, "beforeSeq": 2,
             "maxMessages": 1}))
         self.assertEqual(len(value["records"]), 1)
@@ -802,7 +982,7 @@ class TestSessionPage(WebApiTest):
                      surface_op={"op": "replace", "startSeq": 0, "endSeq": 0},
                      source_event_seqs=[0])
         last = self.api.store.get("session-h").seq - 1
-        value = self._value(self.api.dispatch("session.page", "rid", {
+        value = self._value(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": last, "maxMessages": 1}))
         self.assertEqual([r["event"]["type"] for r in value["records"]],
                          ["assistant/message", "user/message"])
@@ -817,7 +997,7 @@ class TestSessionPage(WebApiTest):
             session.append("assistant/message",
                            {"message": {"id": f"m{i}"}}, surfaceOp="append")
         last = session.seq - 1
-        value = self._value(self.api.dispatch("session.page", "rid", {
+        value = self._value(self.api.dispatch("session.events", "rid", {
             **self._address("session-chunks"), "throughSeq": last}))
         self.assertEqual(len(value["records"]), 3)
         for record, event in zip(value["records"], session.events):
@@ -829,29 +1009,29 @@ class TestSessionPage(WebApiTest):
             ["m0", "m1", "m2"])
 
     def test_page_unknown_session(self):
-        error = self._error(self.api.dispatch("session.page", "rid", {
+        error = self._error(self.api.dispatch("session.events", "rid", {
             **self._address("session-nope"), "throughSeq": 0}))
         self.assertEqual(error["code"], "session/not-found")
 
     def test_page_through_past_cursor(self):
         self._create(session_id="session-h")
-        error = self._error(self.api.dispatch("session.page", "rid", {
+        error = self._error(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": 5}))
         self.assertEqual(error["code"], "gateway/bad-request")
         self.assertIn("exceeds", error["message"])
 
     def test_page_validation(self):
         self._create(session_id="session-h")
-        error = self._error(self.api.dispatch("session.page", "rid", {
+        error = self._error(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": -5}))
         self.assertEqual(error["code"], "gateway/bad-request")
-        error = self._error(self.api.dispatch("session.page", "rid", {
+        error = self._error(self.api.dispatch("session.events", "rid", {
             **self._address("session-h"), "throughSeq": 0, "maxMessages": 0}))
         self.assertEqual(error["code"], "gateway/bad-request")
 
     def test_page_subagent_address_rejected(self):
         self._create(session_id="session-p")
-        error = self._error(self.api.dispatch("session.page", "rid", {
+        error = self._error(self.api.dispatch("session.events", "rid", {
             "address": {"kind": "subagent", "parentSessionId": "session-p",
                         "childSessionId": "session-c"},
             "throughSeq": 0}))
@@ -1090,13 +1270,14 @@ class TestDispatch(WebApiTest):
     def test_methods_set(self):
         self.assertEqual(self.api.methods(), frozenset({
             "session/list", "session/search", "session/create", "session/selectModel",
-            "session/modelCatalog", "session/initializeDefaultModel",
-            "session/canOpenWorkspacePath",
-            "session/openWorkspacePath", "session/rename", "session/fork",
+            "models/catalog", "models/initializeDefaultModel",
+            "desktopFiles/canOpen", "desktopFiles/open", "desktopFiles/applications",
+            "session/rename", "session/fork",
             "session/prompt", "session/attachment", "session/updateQueue",
-            "session/cancel", "session/page", "session/events", "session/state",
+            "session/resumeQueue",
+            "session/cancel", "session/events", "session/state",
             "session/wait", "session/projections",
-            "session/workspacePathApplications", "pluginInventory/list",
+            "pluginInventory/list",
             "pluginManager/listPlugins", "pluginManager/setPluginEnabled",
             "pluginMarket/listIndexes", "pluginMarket/setIndexes",
             "pluginMarket/search", "pluginMarket/readEntryDetail",
@@ -1104,12 +1285,15 @@ class TestDispatch(WebApiTest):
             "fileUploads/upload",
             "terminal/environment", "terminal/shells", "terminal/list",
             "terminal/create", "terminal/rename", "terminal/close",
+            "terminal/handBack",
             "workspace/create", "workspace/initializeDefault", "workspace/rename",
             "workspace/delete", "workspace/insertBefore", "workspace/insertSessionBefore",
-            "workspace/archiveSession", "workspace/unarchiveSession",
+            "workspace/archiveSession", "workspace/archiveAllSessions",
+            "workspace/unarchiveSession",
             "workspace/pinSession", "workspace/unpinSession",
+            "workspace/checkResources", "workspace/updateEnvironment",
             "workspaceFiles/read", "workspaceFiles/readBytes",
-            "workspaceFiles/stat", "workspaceFiles/list",
+            "workspaceFiles/stat", "workspaceFiles/list", "workspaceFiles/search",
             "officeToPdf/render", "officeToPdf/getGeneration",
             "settings/describe", "settings/update",
             "settings/replace", "settings/mutate", "settings/openSettingsDocument",
@@ -1120,18 +1304,21 @@ class TestDispatch(WebApiTest):
             "skills/list",
             "sessionReferenceResolver/candidates",
             "goals/get", "goals/create", "goals/edit", "goals/pause", "goals/resume",
-            "goals/complete", "goals/clear", "job/kill",
+            "goals/complete", "goals/clear", "job/kill", "job/detach",
             "agentPresets/list", "agentPresets/read", "agentPresets/select",
             "userQuestions/answer",
             "sessionFeedback/record",
             "messageFeedback/list", "messageFeedback/put", "messageFeedback/delete",
             "permissionPresets/catalog",
             "schedule/list", "schedule/catalog", "schedule/history",
-            "schedule/delete", "schedule/update",
+            "schedule/create", "schedule/view",
+            "schedule/edit", "schedule/run", "schedule/deleteInactive",
+            "schedule/deliveryLimits",
             "account/getState", "account/getProfile", "account/getBalance",
             "account/getUnnotifiedBonuses", "account/ackBonusNotified",
             "account/hasRunningAccountTasks", "account/startSignIn",
-            "account/cancelSignIn", "account/signOut"}))
+            "account/cancelSignIn", "account/signOut",
+            "connect/establish"}))
 
     def test_bad_payload_shape(self):
         error = self._error(self.api.dispatch("session.list", "rid", "nope"))
@@ -1213,7 +1400,7 @@ class TestArgsBoundary(WebApiTest):
         self.assertEqual(error["code"], "gateway/input-invalid")
 
     def test_empty_object_methods_reject_extra(self):
-        error = self._error(self.api.dispatch("session.modelCatalog", "rid", {"x": 1}))
+        error = self._error(self.api.dispatch("models.catalog", "rid", {"x": 1}))
         self.assertEqual(error["code"], "gateway/arguments-invalid")
 
     def test_boundary_precedes_business_semantics(self):

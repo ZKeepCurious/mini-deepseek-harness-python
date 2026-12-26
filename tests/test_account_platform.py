@@ -289,7 +289,7 @@ class PlatformAccountTest(unittest.TestCase):
         attempt = self._start_and_wait()
         state = self.platform.find("/auth-api/v0/dsh/auth_init")["body"]["state"]
         api = WebApi(self.ctx, FakeLlmAdapter())
-        client = TestClient(create_app(api, api.gateway))
+        client = TestClient(create_app(api))
         try:
             response = client.get(
                 f"/oauth/callback?state={state}&code=code-1",

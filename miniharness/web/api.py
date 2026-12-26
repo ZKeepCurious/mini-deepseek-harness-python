@@ -1,10 +1,10 @@
 """web 会话服务：session 域 unary + 流订阅工厂（对齐 `packages/api/session-controller`）。
 
 方法集（alpha.1 已核实）：`session/list` / `session/search` / `session/create` /
-`session/selectModel` / `session/modelCatalog` / `session/initializeDefaultModel` /
-`session/canOpenWorkspacePath` / `session/openWorkspacePath` / `session/rename` /
+`session/selectModel` /
+`session/rename` /
 `session/fork` / `session/prompt` / `session/attachment` / `session/updateQueue` /
-`session/cancel` / `session/page`；流方法 `session/follow` / `session/control` 返回
+`session/cancel` / `session/events`；流方法 `session/follow` / `session/control` 返回
 缓冲订阅对象（api 层同步可测，事件循环泵由载体层 web/mux.py 驱动）。`host.describe` /
 `session/history` / `session/models` 已从新契约消失，连同 apiproxy 阶段的命令路由一起移除。
 本文件另承载 workspace / workspaceFiles / terminal / settings / credentials / job /
@@ -18,7 +18,7 @@ control,list,catalog}.ts 的字面量。方法签名：`handler(payload) -> valu
 业务异常（对齐上游 transport 层语义）。
 
 mini 教学简化（须同步 verified-diffs §3.4 / AGENTS.md）：
-  * 单适配器部署：modelCatalog / selectModel 直接导出适配器路由；selectModel
+  * 单适配器部署：`models/catalog` 与 selectModel 直接导出适配器路由；selectModel
     的“记录”仅 advisory（回落恒单模型），不驱动真实路由。
   * 无 projection/ChunkRow 注册表：follow/control 的 projections values 由
     `telemetry/projection_values` 现场折叠为真实 sessionStats/tokenUsage 视图
@@ -67,6 +67,11 @@ from .args import (
 )
 from .envelope import RPC_ERROR_CODES, rpc_error, rpc_result_ok
 from .inventory import build_inventory
+from .model_catalog import (
+    ModelCatalogFault,
+    build_model_catalog,
+    initialize_default_model as run_initialize_default_model,
+)
 
 __all__ = [
     "WebApi",
@@ -476,6 +481,12 @@ def _wire_model_from_adapter_info(info: dict) -> dict | None:
     badge = info.get("badge")
     if isinstance(badge, dict):
         row["badge"] = badge
+    reasoning = info.get("reasoning")
+    if isinstance(reasoning, dict):
+        row["reasoning"] = reasoning
+    description = info.get("description")
+    if isinstance(description, str) and description != "":
+        row["description"] = description
     return row
 
 
@@ -503,7 +514,17 @@ class WebApi:
         self.store = ctx.get("sessions")
         if self.store is None:
             self.store = SessionStore(ctx)
+        if ctx.get("sessionQuery") is None:
+            from ..session_query import SessionQuery
+
+            SessionQuery(ctx, persistence=ctx.get("sessionPersistence"))
         install_agents(ctx)
+        # 上游 web-app 组合挂 jobs-local + tool-jobs；缺省时装配注册表与 controller，
+        # 闭合 `job/list` / `job/follow` / `job/kill` Remote 面（control wire 已不承载 jobs）。
+        if ctx.get("jobs") is None:
+            from ..jobs import install_jobs
+
+            install_jobs(ctx)
         # 上游 base 默认挂 agent-default-model（入口创建 Agent 时的部署默认）。
         # 生产入口的 profile 条目已装则复用；直接构造 WebApi（测试/嵌入）按
         # 适配器的当前路由补装，保存面仍是 no-op（无 profile entry）。
@@ -564,6 +585,11 @@ class WebApi:
         from ..remote_access import install_remote_access
         install_office_to_pdf(ctx)
         install_remote_access(ctx)
+        from .peers import install_peer_registry
+        from .policy_env import apply_env_remote_access_policies
+
+        install_peer_registry(ctx)
+        self._dispose_remote_policies = apply_env_remote_access_policies(ctx)
         self._agents: dict[str, AgentLoop] = {}
         # selectModel 记录（advisory：单适配器部署回落恒单模型，不驱动路由）
         self._selections: dict[str, dict] = {}
@@ -584,22 +610,22 @@ class WebApi:
         "session/search": "search",
         "session/create": "create_session",
         "session/selectModel": "select_model",
-        "session/modelCatalog": "model_catalog",
-        "session/initializeDefaultModel": "initialize_default_model",
-        "session/canOpenWorkspacePath": "can_open_workspace_path",
-        "session/openWorkspacePath": "open_workspace_path",
+        "models/catalog": "models_catalog",
+        "models/initializeDefaultModel": "models_initialize_default_model",
+        "desktopFiles/canOpen": "can_open_workspace_path",
+        "desktopFiles/open": "open_workspace_path",
         "session/rename": "rename",
         "session/fork": "fork",
         "session/prompt": "prompt",
         "session/attachment": "attachment",
         "session/updateQueue": "update_queue",
+        "session/resumeQueue": "resume_queue",
         "session/cancel": "cancel",
-        "session/page": "page",
         "session/events": "events",
         "session/state": "state",
         "session/wait": "wait",
         "session/projections": "projections",
-        "session/workspacePathApplications": "workspace_path_applications",
+        "desktopFiles/applications": "workspace_path_applications",
         "pluginInventory/list": "plugin_inventory",
         "pluginManager/listPlugins": "plugin_manager_list",
         "pluginManager/setPluginEnabled": "plugin_manager_set_enabled",
@@ -615,6 +641,7 @@ class WebApi:
         "terminal/create": "terminal_create",
         "terminal/rename": "terminal_rename",
         "terminal/close": "terminal_close",
+        "terminal/handBack": "terminal_hand_back",
         "workspace/create": "workspace_create",
         "workspace/initializeDefault": "workspace_initialize_default",
         "workspace/rename": "workspace_rename",
@@ -622,13 +649,17 @@ class WebApi:
         "workspace/insertBefore": "workspace_insert_before",
         "workspace/insertSessionBefore": "workspace_insert_session_before",
         "workspace/archiveSession": "workspace_archive_session",
+        "workspace/archiveAllSessions": "workspace_archive_all_sessions",
         "workspace/unarchiveSession": "workspace_unarchive_session",
         "workspace/pinSession": "workspace_pin_session",
         "workspace/unpinSession": "workspace_unpin_session",
+        "workspace/checkResources": "workspace_check_resources",
+        "workspace/updateEnvironment": "workspace_update_environment",
         "workspaceFiles/read": "workspace_files_read",
         "workspaceFiles/readBytes": "workspace_files_read_bytes",
         "workspaceFiles/stat": "workspace_files_stat",
         "workspaceFiles/list": "workspace_files_list",
+        "workspaceFiles/search": "workspace_files_search",
         "officeToPdf/render": "office_to_pdf_render",
         "officeToPdf/getGeneration": "office_to_pdf_get_generation",
         "settings/describe": "settings_describe",
@@ -658,6 +689,7 @@ class WebApi:
         "goals/clear": "goals_clear",
         "sessionReferenceResolver/candidates": "session_reference_candidates",
         "job/kill": "job_kill",
+        "job/detach": "job_detach",
         "agentPresets/list": "agent_presets_list",
         "agentPresets/read": "agent_presets_read",
         "agentPresets/select": "agent_presets_select",
@@ -670,8 +702,12 @@ class WebApi:
         "schedule/list": "schedule_list",
         "schedule/catalog": "schedule_catalog",
         "schedule/history": "schedule_history",
-        "schedule/delete": "schedule_delete",
-        "schedule/update": "schedule_update",
+        "schedule/create": "schedule_create",
+        "schedule/view": "schedule_view",
+        "schedule/run": "schedule_run",
+        "schedule/edit": "schedule_edit",
+        "schedule/deleteInactive": "schedule_delete_inactive",
+        "schedule/deliveryLimits": "schedule_delivery_limits",
         "account/getState": "account_get_state",
         "account/getProfile": "account_get_profile",
         "account/getBalance": "account_get_balance",
@@ -681,26 +717,35 @@ class WebApi:
         "account/startSignIn": "account_start_sign_in",
         "account/cancelSignIn": "account_cancel_sign_in",
         "account/signOut": "account_sign_out",
+        "connect/establish": "connect_establish",
     }
 
     def methods(self) -> frozenset[str]:
         return frozenset(self.ROUTES)
 
-    def dispatch(self, method: str, rpc_id_: str, payload: Any) -> dict | None:
+    def dispatch(self, method: str, rpc_id_: str, payload: Any, *,
+                 principal: dict | None = None) -> dict | None:
         """按路由表派发；未知方法返回 None（载体层映射 404）。
 
         返回完整 server-response 帧。payload 非 dict 按 bad-request 拒绝；
         方法级 `{args}` 先经路由层边界校验（args.py），越界抛 `BoundaryReject`
         折成 gateway/arguments-invalid 或 gateway/input-invalid。
         """
-        handler = self.ROUTES.get(canonical_endpoint(method))
+        from ..invocation_context import gateway_invocation
+        from .gateway_access import gate_remote_access, normalize_principal
+
+        endpoint = canonical_endpoint(method)
+        handler = self.ROUTES.get(endpoint)
         if handler is None:
             return None
         if not isinstance(payload, dict):
             return self._err(rpc_id_, "gateway/bad-request", "payload must be a JSON object", {})
+        principal = normalize_principal(principal)
         try:
-            validate_args(canonical_endpoint(method), payload)
-            value = getattr(self, handler)(payload)
+            validate_args(endpoint, payload)
+            gate_remote_access(self.ctx, principal, endpoint, payload)
+            with gateway_invocation(endpoint, principal, payload):
+                value = getattr(self, handler)(payload)
         except BoundaryReject as error:
             return self._err(rpc_id_, error.code,
                              boundary_error_message(canonical_endpoint(method), error.message),
@@ -971,6 +1016,8 @@ class WebApi:
                                    "cols": payload.get("cols"), "rows": payload.get("rows")}
         if payload.get("shellPath") is not None:
             request["shellPath"] = payload["shellPath"]
+        if payload.get("cwd") is not None:
+            request["cwd"] = payload["cwd"]
         return self._remote_call(lambda: self._terminal_controller().create(agent, request))
 
     def terminal_rename(self, payload: dict) -> None:
@@ -981,6 +1028,15 @@ class WebApi:
     def terminal_close(self, payload: dict) -> None:
         agent = self.resolve_terminal_agent(payload.get("agentId"))
         self._remote_call(lambda: self._terminal_controller().close(agent, payload["id"]))
+
+    def terminal_hand_back(self, payload: dict) -> dict:
+        agent = self.resolve_terminal_agent(payload.get("agentId"))
+        confirmed = payload.get("confirmed")
+        if not isinstance(confirmed, bool):
+            raise _Reject("gateway/bad-request", "confirmed must be a boolean", {})
+        return self._remote_call(
+            lambda: self._terminal_controller().hand_back(
+                agent, payload.get("id"), confirmed))
 
     # ---------- workspace 域（workspace-controller 的 Remote 方法面） ----------
 
@@ -1029,6 +1085,10 @@ class WebApi:
         return self._remote_call(lambda: self._workspace_controller().unarchive_session(
             {"sessionId": payload.get("sessionId")}))
 
+    def workspace_archive_all_sessions(self, payload: dict) -> dict:
+        return self._remote_call(lambda: self._workspace_controller().archive_all_sessions(
+            {"workspaceId": payload.get("workspaceId")}))
+
     def workspace_pin_session(self, payload: dict) -> dict:
         return self._remote_call(lambda: self._workspace_controller().pin_session(
             {"sessionId": payload.get("sessionId")}))
@@ -1036,6 +1096,16 @@ class WebApi:
     def workspace_unpin_session(self, payload: dict) -> dict:
         return self._remote_call(lambda: self._workspace_controller().unpin_session(
             {"sessionId": payload.get("sessionId")}))
+
+    def workspace_check_resources(self, payload: dict) -> dict:
+        return self._remote_call(lambda: self._workspace_controller().check_resources(
+            {"resources": payload.get("resources")}))
+
+    def workspace_update_environment(self, payload: dict) -> dict:
+        return self._remote_call(lambda: self._workspace_controller().update_environment({
+            "environmentId": payload.get("environmentId"),
+            "resources": payload.get("resources"),
+        }))
 
     # ---------- workspace-files 域（workspace-files 的 Remote 方法面） ----------
 
@@ -1046,6 +1116,12 @@ class WebApi:
                           "workspaceFiles namespace is not mounted in this deployment", {})
         return controller
 
+    def _session_workspace_directory_roots(self, session_id: str) -> list[str]:
+        """会话所属工作区环境的目录资源列表（无则空）。"""
+        from ..workspace import directory_resource_paths_for_session
+
+        return directory_resource_paths_for_session(self.ctx.get("workspaces"), session_id)
+
     def workspace_file_scope(self, payload: dict) -> dict:
         """按会话身份派生文件 scope（header cwd，或 sandboxPolicy 回退根）。"""
         session_id = _require_id(payload, "workspaceFileScopeId")
@@ -1054,10 +1130,20 @@ class WebApi:
             raise _Reject("gateway/lookup-not-found",
                           f'session "{session_id}" not found for workspace file scope',
                           {"sessionId": session_id})
+        env_roots = self._session_workspace_directory_roots(session_id)
         root = (getattr(session, "meta", {}) or {}).get("cwd")
         if not root:
             policy = self.ctx.get("sandboxPolicy")
             root = getattr(policy, "workspace_root", None) or self.cwd
+        if env_roots:
+            if root not in env_roots:
+                root = env_roots[0]
+            scope: dict[str, Any] = {
+                "sessionId": session_id,
+                "workspaceRoot": root,
+                "workspaceRoots": env_roots,
+            }
+            return scope
         return {"sessionId": session_id, "workspaceRoot": root}
 
     def workspace_files_read(self, payload: dict) -> dict:
@@ -1093,6 +1179,17 @@ class WebApi:
         scope = self.workspace_file_scope(payload)
         return self._remote_call(
             lambda: self._workspace_files().list(scope, payload.get("path")))
+
+    def workspace_files_search(self, payload: dict) -> dict:
+        scope = self.workspace_file_scope(payload)
+        request = {
+            "query": payload.get("query"),
+            "excludedPaths": payload.get("excludedPaths"),
+            "includeHidden": payload.get("includeHidden"),
+            "respectGitignore": payload.get("respectGitignore"),
+        }
+        return self._remote_call(
+            lambda: self._workspace_files().search(scope, request))
 
     # ---------- officeToPdf 域（document/office-to-pdf Remote 面） ----------
 
@@ -1441,6 +1538,16 @@ class WebApi:
                           "job namespace is not mounted in this deployment", {})
         return registry
 
+    def job_detach(self, payload: dict) -> None:
+        session_id = _require_id(payload, "sessionId")
+        job_id = _require_id(payload, "jobId")
+        registry = self._jobs_registry()
+        try:
+            registry.detach(job_id, session_id)
+        except Exception as error:  # noqa: BLE001
+            raise _Reject("job/not-found", str(error),
+                          {"sessionId": session_id, "jobId": job_id}) from error
+
     def job_kill(self, payload: dict) -> dict:
         """`job/kill`：请求取消一个作业；未知/外会话作业折 `job/not-found`。
 
@@ -1579,18 +1686,27 @@ class WebApi:
 
     # ---------- session.list ----------
     @staticmethod
-    def _list_metadata(session: Session) -> dict:
+    def _list_metadata_events(events: list) -> dict:
         """折叠 list 提示投影：blank + lastPromptAt（上游 fold 同款）。"""
         blank = True
         last_prompt_at = None
-        for event in session.events:
+        for event in events:
             if event.get("type") == "turn/start":
                 blank = False
             if event.get("type") == "user/message":
-                source = (event.get("data") or {}).get("source") or {}
+                data = event.get("data") or {}
+                message = data.get("message")
+                if isinstance(message, dict):
+                    source = message.get("source") or data.get("source") or {}
+                else:
+                    source = data.get("source") or {}
                 if source.get("kind") == "user":
                     last_prompt_at = event.get("time")
         return {"blank": blank, "lastPromptAt": last_prompt_at}
+
+    @classmethod
+    def _list_metadata(cls, session: Session) -> dict:
+        return cls._list_metadata_events(list(session.events))
 
     def _summary(self, session: Session, running: bool) -> dict:
         metadata = self._list_metadata(session)
@@ -1629,19 +1745,61 @@ class WebApi:
         return {"kind": "sequenced" if attached else "cached",
                 "asOfSeq": session.seq - 1, "values": values}
 
+    def _summarize_cold_record(self, record: dict) -> dict:
+        """持久化、未挂内存 Session 的列表行（上游 summarizeCold）。"""
+        header = record.get("header") or {}
+        session_id = header["id"]
+        metadata = {"blank": True, "lastPromptAt": None}
+        persistence = self.ctx.get("sessionPersistence")
+        if persistence is not None and hasattr(persistence, "load"):
+            try:
+                events = persistence.load(session_id)
+                metadata = self._list_metadata_events(events)
+            except BaseException:
+                pass
+        created_at = header.get("createdAt") or 0
+        summary: dict[str, Any] = {
+            "sessionId": session_id,
+            "updatedAt": max(created_at, metadata["lastPromptAt"] or 0),
+            "agentAvailable": False,
+            "running": False,
+            "blank": metadata["blank"],
+        }
+        format_status = record.get("formatStatus")
+        if isinstance(format_status, str):
+            summary["formatStatus"] = format_status
+        parent = header.get("parentSession")
+        if parent is not None:
+            summary["parentSessionId"] = parent
+        origin = header.get("origin")
+        if origin is not None:
+            summary["origin"] = origin
+        cwd = header.get("cwd")
+        if cwd is not None:
+            summary["cwd"] = cwd
+        live = self.store.get(session_id)
+        if live is not None:
+            hints = self._projection_hints(live, False)
+            if hints is not None:
+                summary["projections"] = hints
+        return summary
+
     def list_sessions(self, payload: dict) -> dict:
-        items = []
-        for session in self.store.list():
-            loop = self._agents.get(session.session_id)
-            running = loop.status == "running" if loop is not None else False
-            items.append(self._summary(session, running))
-        items.sort(key=lambda item: item["updatedAt"], reverse=True)
-        return {"items": items}
+        from .access_filter import filter_session_list_items
+        from .session_list import assemble_session_list
+
+        items = assemble_session_list(self)
+        return {"items": filter_session_list_items(self.ctx.get("remoteAccess"), items)}
 
     # ---------- session.search ----------
 
     def search(self, payload: dict) -> dict:
+        from ..session_query.config import SessionQueryError
+        from .session_search import run_session_search
+
         query = payload.get("query")
+        if not isinstance(query, str):
+            raise _Reject("gateway/bad-request", "session search query must not be empty", {})
         query = query.strip()
         if not query:
             raise _Reject("gateway/bad-request", "session search query must not be empty", {})
@@ -1650,28 +1808,32 @@ class WebApi:
                           "session search query must contain at most 500 UTF-16 code units", {})
         if "\0" in query:
             raise _Reject("gateway/bad-request", "session search query must not contain NUL", {})
-        items = []
-        needle = query.lower()
-        for session in self.store.list():
-            snippet = self._search_snippet(session, needle)
-            if snippet is not None:
-                items.append({"sessionId": session.session_id,
-                              "snippet": _truncate_code_points(snippet, SESSION_SEARCH_SNIPPET_LENGTH)})
-        return {"items": items, "hasMore": False}
+        provider = self.ctx.get("sessionQuery")
+        if provider is None:
+            raise _Reject(
+                "gateway/internal",
+                "session search is unavailable: this deployment does not mount session-query",
+                {},
+            )
+        try:
+            from .access_filter import filter_session_search_items
 
-    def _search_snippet(self, session: Session, needle: str) -> str | None:
-        """任一当前 surface 消息文本包含 needle → 返回整条文本（大小写不敏感）。"""
-        for node in session.surface_nodes():
-            message = derive_event_message(node)
-            if message is None:
-                continue
-            texts = [block.get("text") for block in message.get("content") or []
-                     if isinstance(block, Mapping) and block.get("type") == "text"
-                     and isinstance(block.get("text"), str)]
-            text = "".join(texts)
-            if needle in text.lower():
-                return text
-        return None
+            result = run_session_search(
+                provider,
+                query,
+                result_limit=SESSION_SEARCH_RESULT_LIMIT,
+                snippet_max=SESSION_SEARCH_SNIPPET_LENGTH,
+                truncate_code_points=_truncate_code_points,
+            )
+            result["items"] = filter_session_search_items(
+                self.ctx.get("remoteAccess"), result.get("items", []))
+            return result
+        except SessionQueryError as error:
+            if error.code == "SESSION_QUERY_ABORTED":
+                raise _Reject("gateway/cancelled", "session search was aborted", {}) from error
+            raise _Reject("gateway/internal", f"session search failed: {error}", {}) from error
+        except RuntimeError as error:
+            raise _Reject("gateway/internal", f"session search failed: {error}", {}) from error
 
     # ---------- session.create ----------
 
@@ -1687,9 +1849,14 @@ class WebApi:
         if cwd is not None and not os.path.isabs(cwd):
             raise _Reject("gateway/bad-request", "cwd must be an absolute path", {})
         if workspace_id is not None:
-            raise _Reject("workspace/not-found", f'workspace "{workspace_id}" not found',
-                          {"workspaceId": workspace_id})
-        cwd = cwd if cwd is not None else self.cwd
+            workspaces = self.ctx.get("workspaces")
+            workspace = workspaces.get(workspace_id) if workspaces is not None else None
+            if workspace is None:
+                raise _Reject("workspace/not-found", f'workspace "{workspace_id}" not found',
+                              {"workspaceId": workspace_id})
+            cwd = workspace.path
+        else:
+            cwd = cwd if cwd is not None else self.cwd
 
         if session_id is not None and self.store.get(session_id) is not None:
             existing = self.store.get(session_id)
@@ -1724,6 +1891,11 @@ class WebApi:
             meta["agentPreset"] = agent_preset
         session = self.store.prepare(session_id, {"meta": meta})
         self._attach(session)
+        if workspace_id is not None:
+            workspaces = self.ctx.get("workspaces")
+            workspace = workspaces.get(workspace_id) if workspaces is not None else None
+            if workspace is not None:
+                run_on_resident(workspace.attach_session(session.session_id))
         return self._create_result(session.session_id, self._preset_of(session))
 
     def create_webhook_session(self, delivery: dict, rule_id: str, request: dict) -> None:
@@ -1736,19 +1908,46 @@ class WebApi:
 
     def _create_webhook_session_on_resident(
             self, delivery: dict, rule_id: str, request: dict) -> None:
+        workspace_id = request.get("workspaceId")
         workspace_path = request.get("workspacePath")
         agent_preset = request.get("agentPreset")
         permission_preset = request.get("permissionPreset")
         title = request.get("title")
         prompt = request.get("prompt")
-        if not isinstance(workspace_path, str) or workspace_path == "":
-            raise ValueError("webhook session request requires workspacePath")
+        if workspace_id is not None and workspace_path is not None:
+            raise ValueError(
+                "webhook session request accepts workspaceId or workspacePath, not both")
+        if workspace_id is None and not isinstance(workspace_path, str):
+            raise ValueError(
+                "webhook session request requires workspaceId or workspacePath")
+        workspaces = self.ctx.get("workspaces")
+        workspace = None
+        if isinstance(workspace_id, str) and workspace_id != "":
+            workspace = workspaces.get(workspace_id) if workspaces is not None else None
+            if workspace is None:
+                raise ValueError(f'workspace "{workspace_id}" not found')
+            workspace_path = workspace.path
+        else:
+            if workspace_path == "":
+                raise ValueError(
+                    "webhook session request requires workspaceId or workspacePath")
+            if not os.path.isabs(workspace_path):
+                raise ValueError("webhook session workspacePath must be absolute")
+            if workspaces is not None:
+                from ..workspace import realpath_normalize
+
+                matches = workspaces.find_by_main_directory(
+                    realpath_normalize(workspace_path))
+                if len(matches) > 1:
+                    raise ValueError(
+                        "webhook session workspacePath matches multiple workspaces; "
+                        "use workspaceId")
+                if len(matches) == 1:
+                    workspace = matches[0]
         if not isinstance(agent_preset, str) or agent_preset == "":
             raise ValueError("webhook session request requires agentPreset")
         if not isinstance(prompt, str) or prompt.strip() == "":
             raise ValueError("webhook session request requires non-empty prompt")
-        if not os.path.isabs(workspace_path):
-            raise ValueError("webhook session workspacePath must be absolute")
         try:
             os.makedirs(workspace_path, exist_ok=True)
         except OSError as error:
@@ -1768,6 +1967,8 @@ class WebApi:
         }
         session = self.store.prepare(session_id, {"meta": meta})
         loop = self._attach(session)
+        if workspace is not None:
+            run_on_resident(workspace.attach_session(session.session_id))
         presets = self.ctx.get("permissionPresets")
         if presets is not None and isinstance(permission_preset, str) and permission_preset != "":
             apply = getattr(presets, "set", None)
@@ -1802,7 +2003,7 @@ class WebApi:
     def _preset_of(session: Session) -> str | None:
         return session.meta.get("agentPreset")
 
-    # ---------- session.selectModel / modelCatalog ----------
+    # ---------- session.selectModel / models.catalog ----------
 
     def _models_for_route(self, route: str) -> list[dict]:
         """一个 provider 路由下的目录模型（对齐 catalog.ts group.models）。"""
@@ -1885,56 +2086,40 @@ class WebApi:
                         f"default was not saved: {error}")
         return {"selected": resolved}
 
-    def model_catalog(self, payload: dict) -> dict:
-        """`session/modelCatalog`：可路由 provider 由「有 ≥1 目录模型」派生
-        （上游 catalog.ts buildModelCatalog：groups 过滤 models.length > 0，
-        routableProviders = groups.map(id)）。"""
-        groups = self._model_groups()
-        return {"default": self._selection(),
-                "routableProviders": [group["id"] for group in groups],
-                "groups": groups, "failures": []}
+    def models_catalog(self, payload: dict) -> dict:
+        """`models/catalog`：无需 Session 的部署模型目录（settings-controller/models.ts）。"""
+        try:
+            return build_model_catalog(
+                ctx=self.ctx,
+                adapter=self.adapter,
+                default_selection=self._selection(),
+                models_for_route=self._models_for_route,
+            )
+        except ModelCatalogFault as error:
+            raise _Reject(error.code, str(error), error.details) from error
 
-    def _has_provider_api_key(self) -> bool:
-        """配置的 API-key 凭据检查（上游 catalog.ts hasProviderApiKey）。
+    def models_initialize_default_model(self, payload: dict) -> None:
+        """`models/initializeDefaultModel`：无 provider API key 时装配账户默认模型。"""
+        def _save(selection: dict[str, Any]) -> None:
+            default = self.ctx.get("agentDefaultModel")
+            if default is not None:
+                default.save_selection(selection)
 
-        与服务设置/凭据面同款：部署未挂 `ctx.settings`/`ctx.credentials` 时
-        `session/provider-credentials-unavailable`（上游抛出同码）。mini 无
-        configurable provider 注册表（单适配器），检查面恒空 → False。
-        """
-        settings = self.ctx.get("settings")
-        credentials = self.ctx.get("credentials")
-        if settings is None or credentials is None:
-            raise _Reject("session/provider-credentials-unavailable",
-                          "provider credentials are unavailable", {})
-        return False
-
-    def initialize_default_model(self, payload: dict) -> None:
-        """`session/initializeDefaultModel`：登录后无 API key 时选首个可用账户模型
-        （上游 session-controller index.ts:287-303）。
-
-        上游要求 `ctx.settings` + `ctx.credentials`（`hasProviderApiKey`）与
-        `deepseek-account` provider 的目录模型；mini 单适配器无账户 provider，
-        故缺失 provider 模型时折 `session/provider-models-unavailable`
-        （`{provider:'deepseek-account'}`，如实标注无账户目录）。
-        """
-        provider = "deepseek-account"
-        if self._has_provider_api_key():
-            return
-        catalog = self.model_catalog({})
-        group = next((item for item in catalog["groups"]
-                      if item["id"] == provider), None)
-        if group is None or not group["models"]:
-            raise _Reject("session/provider-models-unavailable",
-                          f'provider "{provider}" has no available models',
-                          {"provider": provider})
-        model = group["models"][0]
-        selection: dict[str, Any] = {"provider": provider, "model": model["id"]}
-        default_effort = ((model.get("reasoning") or {}).get("defaultEffort"))
-        if default_effort is not None:
-            selection["reasoningEffort"] = default_effort
-        default = self.ctx.get("agentDefaultModel")
-        if default is not None:
-            default.save_selection(selection)
+        try:
+            run_initialize_default_model(
+                ctx=self.ctx,
+                adapter=self.adapter,
+                default_selection=self._selection,
+                catalog=lambda: build_model_catalog(
+                    ctx=self.ctx,
+                    adapter=self.adapter,
+                    default_selection=self._selection(),
+                    models_for_route=self._models_for_route,
+                ),
+                save_selection=_save,
+            )
+        except ModelCatalogFault as error:
+            raise _Reject(error.code, str(error), error.details) from error
 
     # ---------- workspace 路径 ----------
 
@@ -2160,6 +2345,15 @@ class WebApi:
             agent.steer(message)
         return {"accepted": True}
 
+    def resume_queue(self, payload: dict) -> dict:
+        session_id = _require_id(payload, "sessionId")
+        found = self._agent_for(session_id)
+        if found is None:
+            raise _Reject("session/not-found", f'session "{session_id}" not found',
+                          {"sessionId": session_id})
+        found[1].wake()
+        return {"accepted": True}
+
     def _queue_target(self, agent: AgentLoop, item_id: str) -> str | None:
         for target in ("next_turn", "next_step"):
             if any(m["id"] == item_id for m in getattr(agent.inbox, target)):
@@ -2289,18 +2483,14 @@ class WebApi:
     # ---------- session.fork ----------
 
     def fork(self, payload: dict) -> dict:
-        """从源会话的精确事件前缀创建子会话（上游 commands.ts fork）。
+        """从源会话的存储事件前缀创建子会话（上游 commands.ts fork + fork-cut.ts）。"""
+        from .fork_cut import fork_unavailable_message, parse_fork_cut, resolve_fork_boundary
 
-        `atSeq` 是含端点的精确源事件 seq；省略时取「最近完成 turn 前缀」
-        （最后一个 turn/end + 其后的独立事件，直到下一 turn/start、append
-        user/message 或 agent/inbox/spliced）。开放切点由 store.fork 的
-        build_fork_seed 以 `forked` cause 合成闭包平衡。
-        """
         session_id = _require_id(payload, "sessionId")
-        at_seq = payload.get("atSeq")
-        if at_seq is not None and (not isinstance(at_seq, int)
-                                   or isinstance(at_seq, bool) or at_seq < 0):
-            raise _Reject("gateway/bad-request", "atSeq must be a non-negative safe integer", {})
+        try:
+            cut = parse_fork_cut(payload)
+        except ValueError as error:
+            raise _Reject("gateway/bad-request", str(error), {}) from error
         allow_migration = payload.get("allowMigration")
         if allow_migration is not None and not isinstance(allow_migration, bool):
             raise _Reject("gateway/bad-request", "allowMigration must be a boolean", {})
@@ -2312,9 +2502,15 @@ class WebApi:
                 raise _Reject("session/migration-required",
                               "Open the source Session to complete migration before forking",
                               {"sessionId": session_id})
-            return self._fork_cold(session_id, at_seq)
+            return self._fork_cold(session_id, cut, resolve_fork_boundary,
+                                   fork_unavailable_message)
         events = list(source.events)
-        boundary = self._fork_boundary(session_id, events, at_seq)
+        boundary = resolve_fork_boundary(events, cut)
+        if boundary is None:
+            raise _Reject(
+                "session/fork-unavailable",
+                fork_unavailable_message(session_id, events, cut),
+                {"sessionId": session_id})
         try:
             child = self.store.fork(source, boundary)
         except SessionForkError as error:
@@ -2322,7 +2518,9 @@ class WebApi:
                           {"sessionId": session_id}) from error
         return {"sessionId": child.session_id}
 
-    def _fork_cold(self, session_id: str, at_seq: int | None) -> dict:
+    def _fork_cold(self, session_id: str, cut: dict,
+                   resolve_fork_boundary,
+                   fork_unavailable_message) -> dict:
         """冷（非 live）源会话分叉：从持久化读前缀，直接建 live 子会话。
 
         上游 `commands.fork` 对冷可读前缀同样分叉；mini 的 `SessionStore.fork`
@@ -2344,7 +2542,12 @@ class WebApi:
         if not events:
             raise _Reject("session/not-found", f'session "{session_id}" not found',
                           {"sessionId": session_id})
-        boundary = self._fork_boundary(session_id, events, at_seq)
+        boundary = resolve_fork_boundary(events, cut)
+        if boundary is None:
+            raise _Reject(
+                "session/fork-unavailable",
+                fork_unavailable_message(session_id, events, cut),
+                {"sessionId": session_id})
         meta: dict[str, Any] = {"parentSession": session_id, "isSeeded": True}
         header_meta = inspected.get("meta") or {}
         if isinstance(header_meta.get("cwd"), str):
@@ -2360,46 +2563,6 @@ class WebApi:
                           {"sessionId": session_id}) from error
         return {"sessionId": child.session_id}
 
-    def _fork_boundary(self, session_id: str, events: list, at_seq: int | None) -> int:
-        if at_seq is None:
-            boundary = self._latest_completed_prefix_boundary(events)
-            if boundary is None:
-                raise _Reject("session/fork-unavailable",
-                              f'session "{session_id}" has no completed turn to fork from',
-                              {"sessionId": session_id})
-            return boundary
-        if at_seq >= len(events) or events[at_seq].get("seq") != at_seq:
-            last_seq = events[-1]["seq"] if events else "none"
-            raise _Reject(
-                "session/fork-unavailable",
-                f'event {at_seq} does not exist in session "{session_id}" '
-                f"(last seq: {last_seq})",
-                {"sessionId": session_id})
-        return at_seq
-
-    @staticmethod
-    def _latest_completed_prefix_boundary(events) -> int | None:
-        """省略 atSeq 的缺省切点：最近完成 turn 前缀（上游 commands.ts）。
-
-        从最后一个 turn/end 起，向后吸收独立事件（step/end、tool/* 等），
-        遇到下一 turn/start、append user/message 或 agent/inbox/spliced 停止。
-        """
-        last_end = None
-        for event in events:
-            if event.get("type") == "turn/end":
-                last_end = event
-        if last_end is None:
-            return None
-        boundary = last_end["seq"]
-        for event in events[boundary + 1:]:
-            etype = event.get("type")
-            if (etype == "turn/start"
-                    or (etype == "user/message" and event.get("surfaceOp") == "append")
-                    or etype == "agent/inbox/spliced"):
-                break
-            boundary = event["seq"]
-        return boundary
-
     def _stored_needs_migration(self, session_id: str) -> bool:
         """存储中的会话是否需迁移（上游 `sessionPersistence.stat().formatStatus`）。
 
@@ -2411,24 +2574,12 @@ class WebApi:
         status = persistence.format_status(session_id)
         return status == "migration-required"
 
-    # ---------- session.page ----------
+    # ---------- session.events / state / wait ----------
 
     def events(self, payload: dict) -> dict:
-        from .session_passive import events_page
-        return events_page(self, payload)
+        return self.read_session_history(payload)
 
-    def state(self, payload: dict) -> dict:
-        from .session_passive import read_session_state_resolved
-        session_id = payload.get("sessionId")
-        if not isinstance(session_id, str) or session_id == "":
-            raise _Reject("gateway/bad-request", "sessionId must not be empty", {})
-        return read_session_state_resolved(self, session_id)
-
-    def wait(self, payload: dict) -> dict:
-        from .session_passive import wait_session
-        return wait_session(self, payload)
-
-    def page(self, payload: dict) -> dict:
+    def read_session_history(self, payload: dict) -> dict:
         from ..session_query.config import SessionQueryError
         from ..session_query.observation import observe_session
         from .history import (
@@ -2462,6 +2613,17 @@ class WebApi:
                     "childSessionId": address.get("childSessionId"),
                 }) from error
             raise
+
+    def state(self, payload: dict) -> dict:
+        from .session_passive import read_session_state_resolved
+        session_id = payload.get("sessionId")
+        if not isinstance(session_id, str) or session_id == "":
+            raise _Reject("gateway/bad-request", "sessionId must not be empty", {})
+        return read_session_state_resolved(self, session_id)
+
+    def wait(self, payload: dict) -> dict:
+        from .session_passive import wait_session
+        return wait_session(self, payload)
 
     @staticmethod
     def _validate_history_window(max_messages: Any, turn_window: Any) -> None:
@@ -2598,8 +2760,8 @@ class WebApi:
 
     # ---------- schedule 域（schedule Remote namespace，dsh-v0.2.0-rc.2） ----------
     #
-    # 上游 `packages/schedule/schedule` 的 `schedule` 命名空间 Remote 面：
-    #   list / catalog / history / delete / update（model 工具 create 不在此面上）。
+    # 上游 `packages/schedule/schedule` Host Remote：
+    #   list / catalog / history / create / view / run / edit / deleteInactive / deliveryLimits。
     # 读取与删除都不激活会话（权威存储 = schedule storage-domain 表）；服务本体
     # 异步，经常驻事件循环同步驱动（同 workspace/workspaceFiles 控制器）。
 
@@ -2610,32 +2772,48 @@ class WebApi:
                           "schedule namespace is not mounted in this deployment", {})
         return service
 
-    def schedule_list(self, payload: dict) -> list:
+    def schedule_list(self, payload: dict) -> dict:
         service = self._schedule_service()
-        return self._remote_call(lambda: run_on_resident(
-            service.list({"sessionId": payload.get("sessionId")})))
+        return self._remote_call(lambda: run_on_resident(service.host_list(payload)))
 
     def schedule_catalog(self, payload: dict) -> list:
         service = self._schedule_service()
-        return self._remote_call(lambda: run_on_resident(service.catalog()))
+        return self._remote_call(lambda: run_on_resident(service.host_catalog()))
 
     def schedule_history(self, payload: dict) -> dict:
         service = self._schedule_service()
-        return self._remote_call(lambda: run_on_resident(service.history({
-            "sessionId": payload.get("sessionId"), "id": payload.get("id"),
-            "limit": payload.get("limit"), "before": payload.get("before")})))
+        return self._remote_call(lambda: run_on_resident(service.host_history({
+            "id": payload.get("id"),
+            "limit": payload.get("limit"),
+            "before": payload.get("before"),
+        })))
 
-    def schedule_delete(self, payload: dict) -> dict:
+    def schedule_create(self, payload: dict) -> dict:
         service = self._schedule_service()
-        return self._remote_call(lambda: run_on_resident(service.delete({
-            "sessionId": payload.get("sessionId"), "id": payload.get("id")})))
+        return self._remote_call(lambda: run_on_resident(
+            service.host_create(payload)))
 
-    def schedule_update(self, payload: dict) -> dict:
+    def schedule_view(self, payload: dict) -> dict:
         service = self._schedule_service()
-        return self._remote_call(lambda: run_on_resident(service.update({
-            "sessionId": payload.get("sessionId"), "id": payload.get("id"),
-            "expected": payload.get("expected"), "change": payload.get("change"),
-            "title": payload.get("title"), "prompt": payload.get("prompt")})))
+        return self._remote_call(lambda: run_on_resident(
+            service.host_view({"id": payload.get("id")})))
+
+    def schedule_run(self, payload: dict) -> dict:
+        service = self._schedule_service()
+        return self._remote_call(lambda: run_on_resident(
+            service.run({"id": payload.get("id")})))
+
+    def schedule_edit(self, payload: dict) -> dict:
+        service = self._schedule_service()
+        return self._remote_call(lambda: run_on_resident(service.host_edit(payload)))
+
+    def schedule_delete_inactive(self, payload: dict) -> dict:
+        service = self._schedule_service()
+        return self._remote_call(lambda: run_on_resident(service.delete_inactive()))
+
+    def schedule_delivery_limits(self, payload: dict) -> dict:
+        service = self._schedule_service()
+        return service.delivery_limits()
 
     def _deepseek_account(self):
         service = self.ctx.get("deepseekAccount")
@@ -2721,6 +2899,26 @@ class WebApi:
                           "attemptId must be a string", {})
         return self._remote_call(lambda: self._deepseek_account().cancel_sign_in(
             attempt_id))
+
+    def connect_establish(self, payload: dict) -> dict:
+        """`connect/establish`：launch token 换 access token + principal 快照。"""
+        registry = self.ctx.get("peers")
+        if registry is None:
+            raise _Reject("gateway/internal", "connect is unavailable", {})
+        launch_token = payload.get("launchToken")
+        if not isinstance(launch_token, str) or launch_token == "":
+            raise _Reject("gateway/bad-request", "launchToken must be a nonempty string", {})
+        interactions = payload.get("interactions")
+        if interactions is None:
+            interactions = "none"
+        if not isinstance(interactions, str):
+            raise _Reject("gateway/bad-request", "interactions must be a string", {})
+        try:
+            return registry.establish(launch_token, interactions)
+        except KeyError:
+            raise _Reject("gateway/bad-request", "launch token is invalid or expired", {})
+        except ValueError as error:
+            raise _Reject("gateway/bad-request", str(error), {}) from error
 
     def account_sign_out(self, payload: dict) -> dict:
         """`account/signOut`：移除本地 grant 并在后台向 Platform 撤销。"""

@@ -37,6 +37,7 @@ EXPECTED_ENTRY_IDS = [
     "usage-stats", "turn-outline", "command-feedback", "message-feedback",
     "approval", "permission-presets", "session-title",
     "session-title-first-prompt-llm", "deepseek-account",
+    "plugin-market",
 ]
 
 
@@ -146,12 +147,13 @@ class TestWebMainWiresSettingsForms(unittest.TestCase):
 
         captured: dict = {}
 
-        def fake_run_web(adapter, tools, ctx, **kwargs):
+        def fake_run_web(api, *, host=None, port=None):
+            ctx = api.ctx
             captured["settings"] = ctx.get("settings")
             captured["editor_ids"] = [
                 e.options.get("id") for e in ctx.get("configEditor").entries()]
             captured["ns"] = [n["ns"] for n in ctx.get("settings").describe()["namespaces"]]
-            captured["tools"] = tools
+            captured["tools"] = api.tools
             ctx.dispose()
 
         class _Stream:

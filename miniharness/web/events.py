@@ -64,8 +64,9 @@ def _signal_aborted(signal: Any) -> bool:
 class _ClientQueue:
     """一个客户端事件代次的缓冲队列（pull + 唤醒，同步推进、异步消费）。"""
 
-    def __init__(self, id_: str):
+    def __init__(self, id_: str, peer: Any):
         self.id = id_
+        self.peer = peer
         self._frames: list[dict] = []
         self._waiter = None
         self.closed = False
@@ -165,6 +166,7 @@ class RemoteEventRegistry:
 
     def __init__(self, home: str | None = None):
         self.home = home if home is not None else _host_home()
+        self._remote_access = None
         self._clients: dict[str, _ClientQueue] = {}
         self._pending: dict[str, _PendingInvocation] = {}
         self._source_installed = False
@@ -226,6 +228,7 @@ class RemoteEventRegistry:
         #   credentials/record-updated / reference-updated（单 subject 参数）
         #   schedule/changed（无 args）
         ctx = api.ctx
+        self._remote_access = ctx.get("remoteAccess")
         self._disposers = [
             ctx.on("session/created", on_created, global_=True),
             ctx.on("session/disposed", on_disposed, global_=True),
@@ -278,7 +281,16 @@ class RemoteEventRegistry:
                 "forwarded Remote event stream requires an empty args object",
                 {},
             )
-        client = _ClientQueue(str(uuid.uuid4()))
+        from ..peer_context import current_peer
+
+        peer = current_peer()
+        if not peer.answers:
+            raise EventSourceFailure(
+                "gateway/interactions-forbidden",
+                "remote event interactions require answer capability on this peer",
+                {},
+            )
+        client = _ClientQueue(str(uuid.uuid4()), peer)
         self._clients[client.id] = client
         for pending in list(self._pending.values()):
             self._deliver(pending, client)
@@ -334,12 +346,34 @@ class RemoteEventRegistry:
 
     def broadcast(self, event: str, *args: Any) -> None:
         """转发一个 emit 宿主事件（args 须无损 JSON，转发源已保证）。"""
+        from .event_resources import event_resources
+
         if not event or not isinstance(event, str):
             raise EventSourceFailure("gateway/internal",
                                      "typert gateway: Remote event name must be a "
                                      "nonempty string", {})
         frame = {"type": "emit", "event": event, "args": list(args)}
+        service = getattr(self, "_remote_access", None)
+        resources = None
         for client in list(self._clients.values()):
+            principal = client.peer.principal
+            if principal.get("kind") in (None, "owner"):
+                client.push(frame)
+                continue
+            if resources is None:
+                resources = event_resources(event, list(args))
+            if resources is None:
+                continue
+            if service is None:
+                continue
+            action = f"event:{event}"
+            if service.decide({
+                "principal": principal,
+                "action": action,
+                "resources": resources,
+                "args": {},
+            }).get("kind") != "allow":
+                continue
             client.push(frame)
 
     async def invoke(self, event: str, agent_id: str, request: dict,
@@ -393,6 +427,8 @@ class RemoteEventRegistry:
             self._cancel(pending, getattr(signal, "reason", None))
 
     def _deliver(self, pending: _PendingInvocation, client: _ClientQueue) -> None:
+        if not client.peer.answers:
+            return
         pending.deliveries.add(client)
         client.push(pending.frame)
 

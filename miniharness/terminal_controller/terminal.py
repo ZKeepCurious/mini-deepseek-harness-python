@@ -214,6 +214,34 @@ class BrowserTerminal:
         """附加输入/输出（较晚附加接管输入，旧的降为只读）。"""
         return TerminalAttachment(self, limits, signal, input_window)
 
+    def hand_back(self, confirmed: bool) -> str:
+        """把 Agent 终端输入控制权交还 Agent（对齐 terminal.ts handBack）。"""
+        with self._lock:
+            if self._consumed or self._closing or self.info.get("state") != "running":
+                return "unavailable"
+            if self.info.get("origin") != "agent" or self.info.get("agentReleased") is True:
+                return "unavailable"
+            if self.info.get("control") == "agent":
+                return "returned"
+            if not confirmed and not self._shell_owns_foreground():
+                return "needs-confirmation"
+            self.info = {**self.info, "control": "agent"}
+            self._broadcast_state()
+            return "returned"
+
+    def _shell_owns_foreground(self) -> bool:
+        inspect = getattr(self._handle, "inspect_foreground", None)
+        pid = getattr(self._handle, "pid", None)
+        if not callable(inspect) or pid is None:
+            return False
+        try:
+            foreground = inspect()
+        except Exception:  # noqa: BLE001 - 不可观测则要求确认
+            return False
+        if not isinstance(foreground, dict):
+            return False
+        return foreground.get("processGroupId") == pid
+
     def _apply_command(self, command: dict, follower: TerminalFollower,
                        limits: dict) -> None:
         """在输入控制下执行一条已校验的 `TerminalInput`（terminal.ts:121-141）。"""
@@ -282,6 +310,9 @@ class BrowserTerminal:
         for follower in list(self._followers):
             follower.push({"type": "state", "info": self.info,
                            "writable": self.writable(follower)})
+        notify = getattr(self, "_roster_notify", None)
+        if notify is not None:
+            notify()
 
     def _serialize(self) -> str:
         """完整有界屏幕文本（含滚出历史），行尾空白裁剪、尾随空行去除。"""

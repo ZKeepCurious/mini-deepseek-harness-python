@@ -77,15 +77,15 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "model": (STR, True),
         "reasoningEffort": (STR, False),
     },
-    "session/modelCatalog": {},
-    "session/initializeDefaultModel": {},
-    "session/canOpenWorkspacePath": {},
-    "session/openWorkspacePath": {
+    "models/catalog": {},
+    "models/initializeDefaultModel": {},
+    "desktopFiles/canOpen": {},
+    "desktopFiles/open": {
         "action": (STR, False),
         "application": (STR, False),
         "path": (STR, True),
     },
-    "session/workspacePathApplications": {
+    "desktopFiles/applications": {
         "path": (STR, True),
     },
     "session/rename": {
@@ -95,6 +95,7 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     "session/fork": {
         "sessionId": (STR, True),
         "atSeq": (INT, False),
+        "forkCut": (OBJ, False),
         "allowMigration": (BOOL, False),
     },
     "session/prompt": {
@@ -113,18 +114,14 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "itemId": (STR, True),
         "action": (OBJ, True),
     },
+    "session/resumeQueue": {
+        "sessionId": (STR, True),
+    },
     "session/cancel": {
         "sessionId": (STR, True),
     },
     "session/projections": {
         "sessionId": (STR, True),
-    },
-    "session/page": {
-        "address": (OBJ, True),
-        "throughSeq": (INT, False),
-        "beforeSeq": (INT, False),
-        "maxMessages": (INT, False),
-        "turnWindow": (OBJ, False),
     },
     "session/events": {
         "address": (OBJ, True),
@@ -208,6 +205,7 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "cols": (INT, True),
         "rows": (INT, True),
         "shellPath": (STR, False),
+        "cwd": (STR, False),
     },
     "terminal/attach": {
         "agentId": (STR, True),
@@ -226,6 +224,14 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     "terminal/retain": {
         "sessionId": (STR, True),
         "id": (STR, True),
+    },
+    "terminal/watch": {
+        "sessionId": (STR, True),
+    },
+    "terminal/handBack": {
+        "agentId": (STR, True),
+        "id": (STR, True),
+        "confirmed": (BOOL, True),
     },
     # workspace-controller（packages/api/workspace-controller）：请求对象字段扁平化。
     "workspace/create": {
@@ -253,6 +259,9 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "sessionId": (STR, True),
         "stopActivity": (BOOL, False),
     },
+    "workspace/archiveAllSessions": {
+        "workspaceId": (STR, True),
+    },
     "workspace/unarchiveSession": {
         "sessionId": (STR, True),
     },
@@ -261,6 +270,13 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     },
     "workspace/unpinSession": {
         "sessionId": (STR, True),
+    },
+    "workspace/checkResources": {
+        "resources": (ARR, True),
+    },
+    "workspace/updateEnvironment": {
+        "environmentId": (STR, True),
+        "resources": (ARR, True),
     },
     "workspace/follow": {},
     # workspace-files（packages/api/workspace-files）：scope wire = `workspaceFileScopeId`。
@@ -283,6 +299,13 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "workspaceFileScopeId": (STR, True),
         "path": (STR, True),
     },
+    "workspaceFiles/search": {
+        "workspaceFileScopeId": (STR, True),
+        "query": (STR, True),
+        "excludedPaths": (ARR, False),
+        "includeHidden": (BOOL, False),
+        "respectGitignore": (BOOL, False),
+    },
     "officeToPdf/render": {
         "workspaceFileScopeId": (STR, True),
         "path": (STR, True),
@@ -290,6 +313,15 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     },
     "officeToPdf/getGeneration": {},
     "remoteAccess/follow": {},
+    "connect/establish": {
+        "launchToken": (STR, True),
+        "interactions": (STR, False),
+    },
+    "$events/result": {
+        "clientId": (STR, True),
+        "eventId": (STR, True),
+        "outcome": (OBJ, True),
+    },
     "workspaceFiles/changes": {
         "workspaceFileScopeId": (STR, True),
         "path": (STR, True),
@@ -410,6 +442,10 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "sessionId": (STR, True),
         "jobId": (STR, True),
     },
+    "job/detach": {
+        "sessionId": (STR, True),
+        "jobId": (STR, True),
+    },
     # agent-preset-registry（packages/preset/agent-preset-registry）：
     # list 无入参；read 取 agentPreset；select 取 agentPreset + sessionId。
     "agentPresets/list": {},
@@ -489,30 +525,38 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     },
     "account/watch": {},
     "account/watchExpiry": {},
-    # schedule（packages/schedule/schedule）：Remote namespace `schedule`，
-    # list/history/delete/update 取 sessionId（+ id 等），catalog 无入参。
+    # schedule（packages/schedule/schedule Host Remote）
     "schedule/list": {
-        "sessionId": (STR, True),
+        "active": (BOOL, False),
+        "limit": (INT, False),
+        "offset": (INT, False),
     },
     "schedule/catalog": {},
     "schedule/history": {
-        "sessionId": (STR, True),
         "id": (STR, True),
         "limit": (INT, True),
         "before": (STR, False),
     },
-    "schedule/delete": {
-        "sessionId": (STR, True),
+    "schedule/create": {
+        "title": (STR, True),
+        "prompt": (STR, True),
+        "timing": (OBJ, True),
+        "target": (OBJ, False),
+    },
+    "schedule/view": {
         "id": (STR, True),
     },
-    "schedule/update": {
-        "sessionId": (STR, True),
+    "schedule/run": {
         "id": (STR, True),
-        "expected": (OBJ, True),
-        "change": (OBJ, False),
-        "title": (STR, False),
-        "prompt": (STR, False),
     },
+    "schedule/edit": {
+        "id": (STR, True),
+        "action": (STR, True),
+        "patch": (OBJ, False),
+        "expectedUpdatedAt": (STR, False),
+    },
+    "schedule/deleteInactive": {},
+    "schedule/deliveryLimits": {},
 }
 
 

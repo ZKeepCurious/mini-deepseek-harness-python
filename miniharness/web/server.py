@@ -41,7 +41,13 @@ from starlette.concurrency import run_in_threadpool
 from .api import WebApi
 from .args import canonical_endpoint
 from .attachments import dumps, result_response
-from .auth import TokenGateMiddleware, resolve_web_token
+from .auth import (
+    TokenGateMiddleware,
+    bearer_token_from_headers,
+    bearer_token_from_query,
+    resolve_gateway_peer,
+    resolve_web_token,
+)
 from .downloads import build_session_export, parse_export_query
 from .envelope import (
     parse_message,
@@ -101,13 +107,14 @@ def _unwrap_args(payload: Any, method: str) -> Any:
     return payload["args"]
 
 
-def create_app(api: WebApi, gateway: GatewayStreams,
+def create_app(api: WebApi, gateway: GatewayStreams | None = None,
                token: str | None = None,
                stream_inbox_bytes: int = DEFAULT_STREAM_INBOX_BYTES) -> FastAPI:
     """把 WebApi + GatewayStreams 装成 FastAPI 应用（供 launcher/uvicorn 挂载）。
 
     @param api - web 会话服务（unary 域处理）。
-    @param gateway - Remote 方法面（$events + follow/control + 审批桥）。
+    @param gateway - Remote 方法面（$events + follow/control + 审批桥）；
+        缺省用 `api.gateway`（`launcher.build_app(api)` 单参装配）。
     @param token - 可选认证 token；None 时读 `MINIHARNESS_WEB_TOKEN` 环境变量，
     仍未配置 = 无认证门（回环开发形态）。配置后 `/api/*`（unary + WS mux +
     session.export）全域强制——对齐上游 `connection.requestRejection` 可插拔
@@ -117,11 +124,13 @@ def create_app(api: WebApi, gateway: GatewayStreams,
     Config `streamInboxBytes`，缺省 262144；超出即 `gateway/uplink-overflow`）。
     @returns 可挂载的 FastAPI 实例。
     """
+    if gateway is None:
+        gateway = api.gateway
     resolved_token = token if token is not None else resolve_web_token()
     app = FastAPI(title="mini-deepseek-harness web", docs_url=None, redoc_url=None,
                   openapi_url=None)
     if resolved_token is not None:
-        app.add_middleware(TokenGateMiddleware, token=resolved_token)
+        app.add_middleware(TokenGateMiddleware, token=resolved_token, ctx=api.ctx)
 
     @app.api_route(UPLOAD_FILE_BINARY_PATH,
                    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
@@ -243,7 +252,11 @@ def create_app(api: WebApi, gateway: GatewayStreams,
     async def remote_mux(websocket: WebSocket) -> None:
         """`/api/remote.mux` WebSocket：全部 Remote 流的单一路径载体。"""
         await websocket.accept()
-        conn = RemoteStreamMuxConnection(gateway, websocket, stream_inbox_bytes)
+        bearer = (bearer_token_from_headers(websocket.headers)
+                  or bearer_token_from_query(websocket.query_params))
+        peer = resolve_gateway_peer(api.ctx, bearer)
+        conn = RemoteStreamMuxConnection(
+            gateway, websocket, stream_inbox_bytes, peer=peer)
         try:
             await conn.run()
         except WebSocketDisconnect:

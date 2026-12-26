@@ -15,7 +15,7 @@ def _reject():
 
 
 def events_page(api, payload: dict) -> dict:
-    return api.page(payload)
+    return api.read_session_history(payload)
 
 
 def read_session_state(api, session_id: str, *, retried: bool = False) -> dict | None:

@@ -23,6 +23,10 @@
 
 属性：`RemoteStreamMuxConnection` 持有 active 流的任务集合，dispose 全量取消。
 
+下行背压：连接级 `streamOutboxBytes` 有界写队列（帧入队即计字节，写完释放；
+超限则 `_backlog_drained` 暂停各源流读取，对齐 `stream-server.ts` `send` /
+`backlogDrained`）。
+
 上行（rc.1）：每条 open 先建自己的有界 `UplinkInbox`（`web/uplink.py`），
 `item` 帧按整帧 UTF-8 字节入队、`end` 帧半关；违例（end 后 item → `gateway/protocol`、
 超 `streamInboxBytes` → `gateway/uplink-overflow`）以 Remote failure 中止该流并发终态
@@ -42,9 +46,17 @@ from .stream_protocol import (
     StreamProtocolError,
     parse_remote_stream_client_message,
 )
-from .uplink import DEFAULT_STREAM_INBOX_BYTES, UplinkInbox
+from .uplink import (
+    DEFAULT_STREAM_INBOX_BYTES,
+    DEFAULT_STREAM_OUTBOX_BYTES,
+    UplinkInbox,
+)
 
-__all__ = ["RemoteStreamMuxConnection", "REMOTE_STREAM_MUX_PATH"]
+__all__ = [
+    "DEFAULT_STREAM_OUTBOX_BYTES",
+    "RemoteStreamMuxConnection",
+    "REMOTE_STREAM_MUX_PATH",
+]
 
 DROP_CODE = 1008
 PROTOCOL_CODE = 1003
@@ -59,7 +71,7 @@ def _error_frame(stream_id: str, code: str, message: str,
 class _ActiveStream:
     """一条活跃逻辑流：自己的上行 inbox + 泵任务 + 终止原因。"""
 
-    __slots__ = ("stream_id", "endpoint", "inbox", "task", "failure")
+    __slots__ = ("stream_id", "endpoint", "inbox", "task", "failure", "abort_wake")
 
     def __init__(self, stream_id: str, endpoint: str, inbox: UplinkInbox):
         self.stream_id = stream_id
@@ -67,6 +79,7 @@ class _ActiveStream:
         self.inbox = inbox
         self.task: asyncio.Task | None = None
         self.failure: BaseException | None = None
+        self.abort_wake = asyncio.Event()
 
 
 class RemoteStreamMuxConnection:
@@ -78,15 +91,27 @@ class RemoteStreamMuxConnection:
         `send_text(str)`。
     @param stream_inbox_bytes - 单条逻辑流可缓冲的上行帧字节上限
         （上游 gateway Config `streamInboxBytes`，缺省 262144）。
+    @param stream_outbox_bytes - 本连接已排队未写完的下行字节上限（上游
+        `streamOutboxBytes`，缺省 1048576）；超限时各源流暂停读取。
     """
 
     def __init__(self, gateway: Any, ws: Any,
-                 stream_inbox_bytes: int = DEFAULT_STREAM_INBOX_BYTES):
+                 stream_inbox_bytes: int = DEFAULT_STREAM_INBOX_BYTES,
+                 stream_outbox_bytes: int = DEFAULT_STREAM_OUTBOX_BYTES,
+                 peer: Any = None):
+        from ..peer_context import owner_peer
+
         self.gateway = gateway
         self.ws = ws
+        self.peer = peer if peer is not None else owner_peer()
         self.stream_inbox_bytes = stream_inbox_bytes
+        self.stream_outbox_bytes = stream_outbox_bytes
         self._streams: dict[str, _ActiveStream] = {}
         self._closed = False
+        self._queued_bytes = 0
+        self._drain_wake: asyncio.Event | None = None
+        self._write_tail: asyncio.Future[None] | None = None
+        self._abort_wake: asyncio.Event | None = None
 
     # ---------- 驱动循环 ----------
 
@@ -100,6 +125,8 @@ class RemoteStreamMuxConnection:
                 await self._dispatch(message["text"])
         finally:
             self._closed = True
+            if self._drain_wake is not None:
+                self._drain_wake.set()
             self._close_all()
 
     async def _receive(self) -> dict | None:
@@ -150,7 +177,8 @@ class RemoteStreamMuxConnection:
         try:
             stream = self.gateway.open_stream(
                 endpoint, frame["payload"], uplink=active.inbox,
-                uplink_window=self._uplink_window(stream_id))
+                uplink_window=self._uplink_window(stream_id),
+                principal=self.peer.principal)
         except Exception as error:  # noqa: BLE001 - open 内抛错折 error 帧（流内隔离；
             # 上游 pump catch 只发 error、不补 end——error 即该流的终态帧）
             self._streams.pop(stream_id, None)
@@ -178,29 +206,65 @@ class RemoteStreamMuxConnection:
                 "frameOverheadBytes": envelope - len("null")}
 
     async def _pump(self, active: _ActiveStream, stream) -> None:
+        from ..peer_context import gateway_peer
+
         stream_id = active.stream_id
+        outcome_failed = False
+        outcome_error: BaseException | None = None
+        written: asyncio.Future[None] | None = None
+        write_failure: BaseException | None = None
         try:
-            async for value in stream:
-                # item 帧 value 恒在（上游 `{type,streamId,value}` 构造后由
-                # JSON.stringify 丢 undefined；null 是合法 wire 值不丢）
-                await self._send_text(json.dumps(
-                    {"type": "item", "streamId": stream_id, "value": value}))
-            await self._send_text(json.dumps({"type": "end", "streamId": stream_id}))
+            with gateway_peer(self.peer):
+                async for value in stream:
+                    if write_failure is not None:
+                        raise write_failure
+                    payload = json.dumps(
+                        {"type": "item", "streamId": stream_id, "value": value},
+                        ensure_ascii=False, separators=(",", ":"))
+                    written = self._queue_send(payload)
+                    written = asyncio.ensure_future(written)
+
+                    def _capture_write_failure(task: asyncio.Task[None]) -> None:
+                        nonlocal write_failure
+                        if task.cancelled():
+                            return
+                        err = task.exception()
+                        if err is not None and write_failure is None:
+                            write_failure = err
+
+                    written.add_done_callback(_capture_write_failure)
+                    await self._backlog_drained(active)
+                    if active.abort_wake.is_set():
+                        break
+                if not active.abort_wake.is_set() and written is not None:
+                    await written
         except asyncio.CancelledError:
             raise
-        except Exception as error:  # noqa: BLE001 - 流中途失败折 error 帧（终态，
-            # 不补 end——上游 stream-server.ts pump catch 同款）
-            await self._send_failure(stream_id, error)
+        except Exception as error:  # noqa: BLE001
+            outcome_failed = True
+            outcome_error = error
         finally:
-            # 下行已定：之后的客户端帧改不了结局，释放上行（上游 pump 的
-            # `inbox.fail(new Error('Remote stream ended'))`）。
             active.inbox.fail(_stream_ended())
+        if active.abort_wake.is_set():
+            if active.failure is not None:
+                await self._send_failure(stream_id, active.failure)
+            return
+        if outcome_failed:
+            await self._send_failure(stream_id, outcome_error)
+            return
+        try:
+            await self._send_queued(json.dumps(
+                {"type": "end", "streamId": stream_id},
+                ensure_ascii=False, separators=(",", ":")))
+        except Exception as error:  # noqa: BLE001
+            await self._send_failure(stream_id, error)
 
     def _cancel(self, stream_id: str) -> None:
         """客户端 `cancel`：取消逻辑流并结束任何挂在 uplink 上的读（不发终态帧）。"""
         active = self._streams.pop(stream_id, None)
         if active is None:
             return
+        active.abort_wake.set()
         active.inbox.fail(_stream_cancelled())
         if active.task is not None:
             active.task.cancel()
@@ -213,6 +277,7 @@ class RemoteStreamMuxConnection:
         if active is None or active.failure is not None:
             return
         active.failure = error
+        active.abort_wake.set()
         active.inbox.fail(error)
         task = active.task
         if task is not None and not task.done():
@@ -225,25 +290,80 @@ class RemoteStreamMuxConnection:
     def _close_all(self) -> None:
         streams = list(self._streams.values())
         self._streams.clear()
+        if self._drain_wake is not None:
+            self._drain_wake.set()
         for active in streams:
+            active.abort_wake.set()
             active.inbox.fail(_stream_socket_closed())
             if active.task is not None:
                 active.task.cancel()
+
+    # ---------- 下行写队列（连接级背压，对齐 stream-server.ts send/backlogDrained） ----------
+
+    async def _backlog_drained(self, active: _ActiveStream) -> None:
+        while (self._queued_bytes > self.stream_outbox_bytes and not self._closed
+               and not active.abort_wake.is_set()):
+            self._drain_wake = asyncio.Event()
+            drain = asyncio.create_task(self._drain_wake.wait())
+            abort = asyncio.create_task(active.abort_wake.wait())
+            done, pending = await asyncio.wait(
+                [drain, abort], return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.gather(*pending, return_exceptions=True)
+
+    def _queue_send(self, text: str) -> asyncio.Future[None]:
+        """入队一帧（立即计 backlog 字节）；返回该帧写完的 Future（上游 `send`）。"""
+        nbytes = _frame_bytes(text)
+        self._queued_bytes += nbytes
+        loop = asyncio.get_running_loop()
+        delivery = loop.create_future()
+
+        def settled() -> None:
+            self._queued_bytes -= nbytes
+            if self._queued_bytes > self.stream_outbox_bytes:
+                return
+            wake = self._drain_wake
+            if wake is not None:
+                wake.set()
+                self._drain_wake = None
+
+        prior = self._write_tail
+
+        async def deliver() -> None:
+            if prior is not None:
+                with contextlib.suppress(Exception):
+                    await prior
+            try:
+                await self._send_text_immediate(text)
+                settled()
+                delivery.set_result(None)
+            except Exception as error:  # noqa: BLE001
+                settled()
+                delivery.set_exception(error)
+
+        self._write_tail = delivery
+        asyncio.create_task(deliver())
+        return delivery
+
+    async def _send_queued(self, text: str) -> None:
+        await self._queue_send(text)
 
     # ---------- 底层写 ----------
 
     async def _send_failure(self, stream_id: str, error: Any) -> None:
         """发一条终态 `error` 帧；帧本身写不出去 → close 1011（物理代次失败）。"""
         try:
-            await self._send_text(json.dumps(_error_frame(
+            await self._send_queued(json.dumps(_error_frame(
                 stream_id, _failure_code(error), str(error),
-                getattr(error, "details", None))))
+                getattr(error, "details", None)), ensure_ascii=False, separators=(",", ":")))
         except Exception:  # noqa: BLE001 - 错误帧发送失败 → close 1011
             await self._close(1011)
 
-    async def _send_text(self, text: str) -> None:
+    async def _send_text_immediate(self, text: str) -> None:
         if self._closed:
-            return
+            raise RuntimeError("api gateway: Remote stream socket is closed")
         try:
             await self.ws.send_text(text)
         except Exception:  # noqa: BLE001 - 连接不可写
@@ -254,6 +374,10 @@ class RemoteStreamMuxConnection:
         if self._closed:
             return
         self._closed = True
+        if self._drain_wake is not None:
+            self._drain_wake.set()
+        if self._abort_wake is not None:
+            self._abort_wake.set()
         try:
             await self.ws.close(code=code)
         except Exception:  # noqa: BLE001 - close 尽力而为

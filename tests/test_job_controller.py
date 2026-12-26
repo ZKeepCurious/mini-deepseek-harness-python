@@ -104,6 +104,7 @@ class JobControllerTest(unittest.TestCase):
         bare = Context(name="bare")
         self.addCleanup(bare.dispose)
         api = WebApi(bare, FakeLlmAdapter())
+        bare.set("jobs", None)
         error = self._error(api.dispatch(
             "job/kill", "k5", {"sessionId": "o1", "jobId": "bash-1"}))
         self.assertEqual(error["code"], "gateway/invocation-unavailable")
@@ -135,6 +136,7 @@ class JobControllerTest(unittest.TestCase):
             bare = Context(name="bare2")
             try:
                 api = WebApi(bare, FakeLlmAdapter())
+                bare.set("jobs", None)
                 stream = api.gateway.open_stream(
                     "job/list", {"args": {"sessionId": "o1"}})
                 with self.assertRaises(RemoteStreamError) as cm:

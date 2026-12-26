@@ -351,7 +351,7 @@ def _web_main(host: str | None = None, port: int | None = None) -> None:
     from ..preset.registry import install_agent_preset_registry
     from ..settings.forms import install_settings_forms
     from ..settings_controller import install_settings_controller
-    from ..web.launcher import run_web
+    from ..web.launcher import assemble_web_api, run_web
     from .default_tools import default_tools
 
     try:
@@ -393,7 +393,8 @@ def _web_main(host: str | None = None, port: int | None = None) -> None:
     projections = ctx.get("sessionProjections")
     if projections is not None:
         register_agent_preset_projection(projections)
-    run_web(adapter, reg, ctx, host=host, port=port, roster=roster)
+    api = assemble_web_api(ctx, adapter, tools=reg, roster=roster)
+    run_web(api, host=host, port=port)
 
 
 if __name__ == "__main__":  # pragma: no cover

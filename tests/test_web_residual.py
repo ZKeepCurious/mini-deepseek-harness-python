@@ -55,6 +55,51 @@ class WebResidualTest(unittest.TestCase):
         self.assertFalse(response["result"]["ok"])
         return response["result"]["error"]
 
+    def test_webhook_ambiguous_workspace_path_rejected(self):
+        workspaces = self.ctx.get("workspaces")
+        workspaces.create_now(self.work)
+        workspaces.create_now(self.work)
+        with self.assertRaisesRegex(
+                ValueError, "matches multiple workspaces"):
+            self.api._create_webhook_session_on_resident(
+                {"deliveryId": "d", "kind": "github", "source": "s"},
+                "rule-1",
+                {
+                    "workspacePath": self.work,
+                    "agentPreset": "fake-model",
+                    "prompt": "hello",
+                },
+            )
+
+    def test_webhook_workspace_id_attaches(self):
+        created = self._value(self.api.dispatch(
+            "workspace/create", "w1", {"path": self.work}))
+        workspace_id = created["workspace"]["workspaceId"]
+        self.api._create_webhook_session_on_resident(
+            {"deliveryId": "d", "kind": "github", "source": "s"},
+            "rule-1",
+            {
+                "workspaceId": workspace_id,
+                "agentPreset": "fake-model",
+                "prompt": "hello",
+            },
+        )
+        workspace = self.ctx.get("workspaces").get(workspace_id)
+        self.assertEqual(len(workspace.sessionIds), 1)
+
+    def test_session_create_with_workspace_id_attaches(self):
+        created = self._value(self.api.dispatch(
+            "workspace/create", "w1", {"path": self.work}))
+        workspace_id = created["workspace"]["workspaceId"]
+        session = self._value(self.api.dispatch(
+            "session.create", "s1", {"workspaceId": workspace_id}))
+        workspaces = self.ctx.get("workspaces")
+        workspace = workspaces.get(workspace_id)
+        self.assertIn(session["sessionId"], workspace.sessionIds)
+        stored = self.api.store.get(session["sessionId"])
+        self.assertEqual(os.path.realpath(stored.meta["cwd"]),
+                         os.path.realpath(self.work))
+
     def test_workspace_routes_mutate_the_registry(self):
         created = self._value(self.api.dispatch(
             "workspace/create", "w1", {"path": self.work}))
@@ -163,12 +208,158 @@ class WebResidualTest(unittest.TestCase):
         async def changes_stream():
             stream = self.api.gateway.open_stream(
                 "workspaceFiles/changes",
-                {"args": {"workspaceFileScopeId": self.session_id, "path": self.file}})
+                {"args": {"workspaceFileScopeId": self.session_id, "path": self.work}})
             ready = await stream.__anext__()
             await stream.aclose()
             return ready
 
         self.assertEqual(asyncio.run(changes_stream()), {"kind": "ready"})
+
+    def test_job_list_and_follow_streams(self):
+        from miniharness.jobs.types import JobDoneBox
+
+        registry = self.ctx.get("jobs")
+        self.assertIsNotNone(registry)
+        done = JobDoneBox()
+
+        def run(handle):
+            handle.append("job-stream-chunk")
+            done.settle({"status": "completed", "detail": None, "result": None})
+            return {"done": done, "cancel": lambda _reason=None: None}
+
+        job_id = registry.start({
+            "kind": "demo",
+            "label": "Stream test",
+            "owner": self.session_id,
+            "run": run,
+        })
+        registry.wait(job_id, 5_000, self.session_id)
+
+        async def list_stream():
+            stream = self.api.gateway.open_stream(
+                "job/list", {"args": {"sessionId": self.session_id}})
+            first = await stream.__anext__()
+            await stream.aclose()
+            return first
+
+        rows = asyncio.run(list_stream())
+        self.assertEqual(rows["type"], "rows")
+        self.assertEqual(len(rows["jobs"]), 1)
+        self.assertEqual(rows["jobs"][0]["id"], job_id)
+
+        async def follow_stream():
+            stream = self.api.gateway.open_stream(
+                "job/follow",
+                {"args": {"sessionId": self.session_id, "jobId": job_id}},
+            )
+            opened = await stream.__anext__()
+            output = await stream.__anext__()
+            status = await stream.__anext__()
+            await stream.aclose()
+            return opened, output, status
+
+        opened, output, status = asyncio.run(follow_stream())
+        self.assertEqual(opened["type"], "opened")
+        self.assertEqual(output["type"], "output")
+        self.assertTrue(any(
+            chunk.get("text") == "job-stream-chunk" for chunk in output.get("chunks", [])))
+        self.assertEqual(status["type"], "status")
+        self.assertEqual(status["job"]["status"], "completed")
+
+    def test_job_list_hides_foreground_until_detach(self):
+        from miniharness.jobs.types import JobDoneBox
+
+        registry = self.ctx.get("jobs")
+        done = JobDoneBox()
+
+        def run(handle):
+            handle.append("fg")
+            return {"done": done, "cancel": lambda _reason=None: None}
+
+        job_id = registry.start({
+            "kind": "shell",
+            "label": "fg",
+            "owner": self.session_id,
+            "foreground": True,
+            "run": run,
+        })
+
+        async def list_rows():
+            stream = self.api.gateway.open_stream(
+                "job/list", {"args": {"sessionId": self.session_id}})
+            first = await stream.__anext__()
+            await stream.aclose()
+            return first
+
+        rows = asyncio.run(list_rows())
+        self.assertEqual(rows["jobs"], [])
+        self._value(self.api.dispatch(
+            "job/detach", "jd1", {"sessionId": self.session_id, "jobId": job_id}))
+        rows2 = asyncio.run(list_rows())
+        self.assertEqual(len(rows2["jobs"]), 1)
+        done.settle({"status": "completed", "detail": None, "result": None})
+        registry.wait(job_id, 5_000, self.session_id)
+
+    def test_session_observe_state_stream(self):
+        async def observe():
+            stream = self.api.gateway.open_stream(
+                "session/observeState",
+                {"args": {"sessionId": self.session_id}},
+            )
+            state = await stream.__anext__()
+            await stream.aclose()
+            return state
+
+        state = asyncio.run(observe())
+        self.assertIn("cursor", state)
+        self.assertIn("active", state)
+        self.assertIn("running", state)
+
+    def test_session_observe_event_stream(self):
+        address = {"kind": "session", "sessionId": self.session_id}
+
+        async def observe():
+            stream = self.api.gateway.open_stream(
+                "session/observeEvent",
+                {"args": {"address": address}},
+            )
+            first = await stream.__anext__()
+            self._value(self.api.dispatch(
+                "session.prompt", "op1",
+                {"sessionId": self.session_id, "mode": "queue", "requestId": "rq1",
+                 "content": [{"type": "text", "text": "observe-event"}]}))
+            second = await asyncio.wait_for(stream.__anext__(), timeout=5.0)
+            await stream.aclose()
+            return first, second
+
+        ready, event_frame = asyncio.run(observe())
+        self.assertEqual(ready["type"], "ready")
+        self.assertEqual(event_frame["type"], "event")
+        self.assertIn("seq", event_frame["event"])
+
+    def test_session_observe_projections_stream(self):
+        async def observe():
+            stream = self.api.gateway.open_stream(
+                "session/observeProjections",
+                {"args": {"sessionId": self.session_id}},
+            )
+            ready = await stream.__anext__()
+            await stream.aclose()
+            return ready
+
+        ready = asyncio.run(observe())
+        self.assertEqual(ready["type"], "ready")
+
+    def test_remote_access_follow_owner_baseline(self):
+        async def follow():
+            stream = self.api.gateway.open_stream("remoteAccess/follow", {"args": {}})
+            baseline = await stream.__anext__()
+            await stream.aclose()
+            return baseline
+
+        baseline = asyncio.run(follow())
+        self.assertEqual(baseline["type"], "baseline")
+        self.assertTrue(baseline.get("owner"))
 
     def test_file_references_list_route(self):
         value = self._value(self.api.dispatch(
@@ -341,8 +532,9 @@ class HostScheduleTest(unittest.TestCase):
         loop = self.api._agents[self.session_id]
         for name in ("schedule_create", "schedule_list", "schedule_delete"):
             self.assertIsNotNone(self.api.tools.resolve(name, loop.ctx), name)
-        self.assertEqual(self._value(self.api.dispatch(
-            "schedule/list", "s1", {"sessionId": self.session_id})), [])
+        page = self._value(self.api.dispatch(
+            "schedule/list", "s1", {"active": True}))
+        self.assertEqual(page.get("items", page), [])
 
 
 class _CatalogAdapter(FakeLlmAdapter):

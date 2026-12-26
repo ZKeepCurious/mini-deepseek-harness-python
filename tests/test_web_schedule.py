@@ -1,8 +1,4 @@
-"""dsh-v0.2.0-rc.2：schedule Remote 面（`web/api.py`）验收。
-
-上游 `packages/schedule/schedule` 的 `schedule` 命名空间：list/catalog/history/
-delete/update；读取与删除不激活会话；`schedule/changed` 经 `$events` 转发。
-"""
+"""040：schedule Host Remote（`web/api.py`）验收。"""
 import asyncio
 import os
 import tempfile
@@ -40,58 +36,115 @@ class ScheduleWireTest(unittest.TestCase):
         return response["result"]["error"]
 
     def _create_task(self):
-        record = asyncio.run(self.service.create(self.session_id, {
-            "prompt": "remind me", "title": "remind me", "after_seconds": 60}))
-        return record["id"]
+        entry = self._value(self.api.dispatch("schedule/create", "c0", {
+            "title": "remind me",
+            "prompt": "remind me",
+            "timing": {"kind": "after", "after_seconds": 120},
+            "target": {"kind": "session", "sessionId": self.session_id},
+        }))
+        return entry["id"]
+
+    def _session_items(self, page: dict) -> list:
+        items = page.get("items", page) if isinstance(page, dict) else page
+        return [
+            row for row in items
+            if row.get("sessionId") == self.session_id
+            or self.session_id in (row.get("involvedSessionIds") or [])
+        ]
 
     def test_list_empty(self):
-        self.assertEqual(self._value(self.api.dispatch(
-            "schedule/list", "s1", {"sessionId": self.session_id})), [])
+        page = self._value(self.api.dispatch("schedule/list", "s1", {"active": True}))
+        self.assertEqual(self._session_items(page), [])
 
     def test_catalog_and_list_after_create(self):
         task_id = self._create_task()
-        listed = self._value(self.api.dispatch(
-            "schedule/list", "s2", {"sessionId": self.session_id}))
+        page = self._value(self.api.dispatch("schedule/list", "s2", {"active": True}))
+        listed = self._session_items(page)
         self.assertEqual([row["id"] for row in listed], [task_id])
         catalog = self._value(self.api.dispatch("schedule/catalog", "s3", {}))
         entry = next(row for row in catalog if row["id"] == task_id)
         self.assertEqual(entry["sessionId"], self.session_id)
         self.assertEqual(entry["status"], "active")
 
-    def test_delete_unknown_is_not_found_result(self):
-        result = self._value(self.api.dispatch(
-            "schedule/delete", "s4", {"sessionId": self.session_id, "id": "ghost"}))
-        self.assertEqual(result, {"id": "ghost", "deleted": False,
-                                  "code": "schedule_not_found"})
+    def test_edit_delete_unknown(self):
+        result = self._value(self.api.dispatch("schedule/edit", "s4", {
+            "id": "ghost",
+            "action": "delete",
+        }))
+        self.assertEqual(result, {"id": "ghost", "code": "schedule_not_found"})
 
-    def test_delete_removes_task(self):
+    def test_edit_delete_removes_task(self):
         task_id = self._create_task()
-        result = self._value(self.api.dispatch(
-            "schedule/delete", "s5", {"sessionId": self.session_id, "id": task_id}))
+        view = self._value(self.api.dispatch(
+            "schedule/view", "v1", {"id": task_id}))
+        result = self._value(self.api.dispatch("schedule/edit", "s5", {
+            "id": task_id,
+            "action": "delete",
+            "expectedUpdatedAt": view.get("updatedAt"),
+        }))
         self.assertEqual(result, {"id": task_id, "deleted": True})
-        self.assertEqual(self._value(self.api.dispatch(
-            "schedule/list", "s6", {"sessionId": self.session_id})), [])
+        page = self._value(self.api.dispatch("schedule/list", "s6", {"active": True}))
+        self.assertEqual(self._session_items(page), [])
 
     def test_history_unknown_task(self):
         result = self._value(self.api.dispatch(
-            "schedule/history", "s7",
-            {"sessionId": self.session_id, "id": "ghost", "limit": 10}))
+            "schedule/history", "s7", {"id": "ghost", "limit": 10}))
         self.assertEqual(result, {"id": "ghost", "code": "schedule_not_found"})
+
+    def test_list_page_shape_and_edit_update(self):
+        task_id = self._create_task()
+        page = self._value(self.api.dispatch(
+            "schedule/list", "p0", {"active": True, "limit": 1, "offset": 0}))
+        self.assertEqual(page["limit"], 1)
+        self.assertEqual(page["offset"], 0)
+        self.assertGreaterEqual(page["total"], 1)
+        self.assertEqual(page["shown"], 1)
+        view = self._value(self.api.dispatch("schedule/view", "vu", {"id": task_id}))
+        edited = self._value(self.api.dispatch("schedule/edit", "eu", {
+            "id": task_id,
+            "action": "update",
+            "expectedUpdatedAt": view.get("updatedAt"),
+            "patch": {"title": "renamed"},
+        }))
+        self.assertEqual(edited["id"], task_id)
+        self.assertNotIn("code", edited)
+        self.assertEqual(edited["title"], "renamed")
+
+    def test_run_unknown_and_delete_inactive(self):
+        missing = self._value(self.api.dispatch("schedule/run", "rn", {"id": "ghost"}))
+        self.assertEqual(missing, {"id": "ghost", "code": "schedule_not_found"})
+        result = self._value(self.api.dispatch("schedule/deleteInactive", "di", {}))
+        self.assertIn("deleted", result)
+        self.assertIsInstance(result["deleted"], int)
+
+    def test_delivery_limits_and_create_view(self):
+        limits = self._value(self.api.dispatch("schedule/deliveryLimits", "dl", {}))
+        self.assertIn("newSessionIntervalSeconds", limits)
+        task_id = self._create_task()
+        view = self._value(self.api.dispatch("schedule/view", "v2", {"id": task_id}))
+        self.assertEqual(view["id"], task_id)
 
     def test_schedule_changed_forwarded_on_events(self):
         async def go():
             gen = self.api.gateway.open_stream("$events", {"args": {}})
-            await gen.__anext__()  # ready
-            await self.service.create(self.session_id, {
-                "prompt": "remind me", "title": "remind me", "after_seconds": 60})
+            await asyncio.wait_for(gen.__anext__(), timeout=2.0)
+            await self.service.host_create({
+                "title": "e",
+                "prompt": "e",
+                "timing": {"kind": "after", "after_seconds": 120},
+                "target": {"kind": "session", "sessionId": self.session_id},
+            })
             frames = []
-            for _ in range(200):
-                frame = await gen.__anext__()
-                frames.append(frame)
-                if frame.get("event") == "schedule/changed":
-                    break
-            await gen.aclose()
+            try:
+                while True:
+                    frame = await asyncio.wait_for(gen.__anext__(), timeout=2.0)
+                    frames.append(frame)
+                    if frame.get("event") == "schedule/changed":
+                        break
+            finally:
+                await gen.aclose()
             return frames
+
         frames = asyncio.run(go())
         self.assertTrue(any(frame.get("event") == "schedule/changed" for frame in frames))
 
@@ -99,7 +152,7 @@ class ScheduleWireTest(unittest.TestCase):
         ctx2 = Context(name="bare-sched")
         try:
             api = WebApi(ctx2, FakeLlmAdapter())
-            error = self._error(api.dispatch("schedule/list", "s8", {"sessionId": "s"}))
+            error = self._error(api.dispatch("schedule/list", "s8", {}))
             self.assertEqual(error["code"], "gateway/invocation-unavailable")
         finally:
             ctx2.dispose()
