@@ -17,6 +17,9 @@ venv/
 .coverage
 cov.json
 htmlcov/
+discover*.log
+_discover*.log
+_unittest*.txt
 
 # Local runtime data (demo / persistence outputs)
 *.sqlite
