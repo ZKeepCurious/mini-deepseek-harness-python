@@ -13,6 +13,12 @@
   * assert_live(agent)：get(agent.id) is agent 否则抛 AgentNotLive——job/goal 公共
     "当前注册实例"识别边界（对齐上游 agent-loop assertLive 的"陈旧实例拒绝"语义，
     载体不同：上游判 AbortSignal.aborted，mini 判 registry 精确实例）
+  * E1 工厂槽（上游 index.ts:338-423）：set_factory / create / resume /
+    create_from_data。factory.start(owner_ctx, {kind: create|data|resume, ...})
+    返回 {agent, dispose}。无工厂 → `NO_FACTORY_MESSAGE`；重复工厂 →
+    `an agent factory is already registered`；历史输入误走 create、或
+    `mode:'restore'` → `AGENT_INVALID_OPTIONS`（createFromData 拒绝路径 close 数据）。
+    WebApi._attach 尚未迁工厂；`agent/request-error` 尚未改为 request-finish。
 
 实现载体（与上游差异，已在 verified-diffs §2.15 登记）：
   * 上游在 publish() 时 enter+announce 公告 agent（发出 agent/created）；mini 亦在
@@ -31,12 +37,15 @@
 """
 from __future__ import annotations
 
+import uuid
 from contextvars import ContextVar
 from typing import Any
 
 from .scope import Context, Service
 
 __all__ = [
+    "AGENT_INVALID_OPTIONS",
+    "NO_FACTORY_MESSAGE",
     "AgentNotLive",
     "AgentRegistry",
     "current_initiator",
@@ -44,6 +53,12 @@ __all__ = [
     "install_turn_archive_admission",
     "assert_live_agent",
 ]
+
+#: 未登记工厂时 create/resume/createFromData 的措辞（上游 index.ts:146）。
+NO_FACTORY_MESSAGE = "no agent factory registered (load an agent-loop plugin)"
+
+#: 历史输入误走 create、或 `mode:'restore'` 误走 createFromData（上游 AGENT_INVALID_OPTIONS）。
+AGENT_INVALID_OPTIONS = "AGENT_INVALID_OPTIONS"
 
 
 class AgentNotLive(Exception):
@@ -71,6 +86,7 @@ class AgentRegistry(Service):
     def __init__(self, ctx: Context):
         super().__init__(ctx, "agents")
         self._store: dict[str, dict] = {}
+        self._factory: Any = None
         # 归档准入的 `turn` 家族由注册表构造点安装（对齐上游 AgentRegistry
         # 构造里 installTurnArchiveAdmission(ctx, lookup)），因此对注册表发布的
         # 每个 Agent 都生效；监听器随 ctx 的 fiber 存活。
@@ -130,6 +146,95 @@ class AgentRegistry(Service):
             raise AgentNotLive(
                 f'agent "{agent.id}" is not the live registered instance')
 
+    # ---------- E1：AgentFactory.start 三态入口（上游 index.ts:338-423） ----------
+
+    def set_factory(self, factory: Any) -> Any:
+        """登记 agent-loop 工厂（上游 setFactory）。已有工厂 → fail loud。
+
+        factory.start(owner_ctx, request) 接收 `{kind: create|data|resume, ...}`，
+        返回 `{agent, dispose}`。disposer 清槽；重复登记抛
+        `an agent factory is already registered`。
+        """
+        def setup() -> Any:
+            if self._factory is not None:
+                raise RuntimeError("an agent factory is already registered")
+            self._factory = factory
+
+            def clear() -> None:
+                if self._factory is factory:
+                    self._factory = None
+
+            return clear
+
+        return self.ctx.effect(setup, "agents.setFactory()")
+
+    def _require_factory(self) -> Any:
+        if self._factory is None:
+            raise RuntimeError(NO_FACTORY_MESSAGE)
+        return self._factory
+
+    def _start(self, request: dict) -> dict:
+        handle = self._require_factory().start(self.ctx, request)
+        if not isinstance(handle, dict) or "agent" not in handle or "dispose" not in handle:
+            raise RuntimeError("agent factory.start must return {agent, dispose}")
+        return handle
+
+    def create(self, options: dict | None = None) -> dict:
+        """空会话 + 公告 startup（上游 create）。历史输入须走 create_from_data。"""
+        options = dict(options or {})
+        meta = options.get("meta")
+        seeded = False
+        if isinstance(meta, dict):
+            seeded = bool(meta.get("isSeeded"))
+        elif meta is not None:
+            seeded = bool(getattr(meta, "isSeeded", False))
+        if (options.get("seed") or options.get("inheritedEventCount")
+                or options.get("parentSource") or seeded):
+            error = RuntimeError(
+                "ctx.agents.create() starts an empty Session. "
+                "Use ctx.agents.createFromData() to import or fork history.")
+            error.code = AGENT_INVALID_OPTIONS  # type: ignore[attr-defined]
+            raise error
+        session_id = options.get("sessionId") or str(uuid.uuid4())
+        request: dict[str, Any] = {"kind": "create", "sessionId": session_id}
+        for key in ("meta", "agentOptions", "setup", "signal"):
+            if key in options:
+                request[key] = options[key]
+        return self._start(request)
+
+    def resume(self, options: dict) -> dict:
+        """打开已落盘会话并公告 resume（上游 resume）。"""
+        request: dict[str, Any] = {
+            "kind": "resume",
+            "sessionId": options["resumeSessionId"],
+        }
+        for key in ("agentOptions", "setup", "signal"):
+            if key in options:
+                request[key] = options[key]
+        return self._start(request)
+
+    def create_from_data(self, data: Any, options: dict | None = None) -> dict:
+        """在已有可写 Session 数据上启动并公告 startup（上游 createFromData）。
+
+        旧 `mode:'restore'` 拒绝并尽量 close 数据。工厂未登记时同样 close。
+        """
+        options = dict(options or {})
+        if options.get("mode") == "restore":
+            error = RuntimeError(
+                "Replace mode: 'restore' with ctx.agents.resume({ resumeSessionId }).")
+            error.code = AGENT_INVALID_OPTIONS  # type: ignore[attr-defined]
+            _close_session_data(data)
+            raise error
+        request: dict[str, Any] = {"kind": "data", "data": data}
+        for key in ("agentOptions", "setup", "signal"):
+            if key in options:
+                request[key] = options[key]
+        try:
+            return self._start(request)
+        except Exception:
+            _close_session_data(data)
+            raise
+
     # ---------- 内部 ----------
 
     def _emit(self, event: str, payload: dict, carrier: Any) -> None:
@@ -185,6 +290,14 @@ def install_agents(ctx: Context) -> AgentRegistry:
         agents = AgentRegistry(ctx)
     ctx._miniharness_agents_installed = True
     return agents
+
+
+def _close_session_data(data: Any) -> None:
+    """createFromData 拒绝路径：关闭传入的可写数据（上游 data.close）。"""
+    closer = getattr(data, "close", None)
+    if closer is None:
+        return
+    closer()
 
 
 def assert_live_agent(agent: Any) -> None:

@@ -16,6 +16,8 @@ import unittest
 from miniharness.core.scope import Context
 from miniharness.core.session_store import install_sessions
 from miniharness.core.agents import (
+    AGENT_INVALID_OPTIONS,
+    NO_FACTORY_MESSAGE,
     AgentNotLive,
     AgentRegistry,
     assert_live_agent,
@@ -237,6 +239,122 @@ class TestJobsGoalBoundary(unittest.TestCase):
             svc._prepare_mutation(stale)
         svc._prepare_mutation(live)      # live 通过
         live.dispose()
+
+
+class _RecordingFactory:
+    """E1 工厂：记录 start 请求，用真实 FakeLlmAdapter 造 AgentLoop。"""
+
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def start(self, owner_ctx, request):
+        self.calls.append((owner_ctx, dict(request)))
+        session_id = request.get("sessionId")
+        if session_id is None:
+            data = request["data"]
+            session_id = getattr(data, "session_id", None) or "from-data"
+        loop = _loop(owner_ctx, session_id)
+        return {"agent": loop, "dispose": loop.dispose}
+
+
+class _ClosableData:
+    def __init__(self, session_id="from-data"):
+        self.session_id = session_id
+        self.closed = False
+        self.header = type("Header", (), {"id": session_id})()
+
+    def close(self):
+        self.closed = True
+
+
+class TestAgentFactory(unittest.TestCase):
+    def setUp(self):
+        self.ctx = Context(name="factory")
+        self.addCleanup(self.ctx.dispose)
+        install_sessions(self.ctx)
+        self.agents = install_agents(self.ctx)
+        self.factory = _RecordingFactory()
+
+    def test_create_resume_data_dispatch_kinds(self):
+        self.agents.set_factory(self.factory)
+        created = self.agents.create({"sessionId": "s-create", "agentOptions": {"model": "m"}})
+        self.assertEqual(created["agent"].id, "s-create")
+        self.assertEqual(self.factory.calls[-1][1]["kind"], "create")
+        self.assertEqual(self.factory.calls[-1][1]["sessionId"], "s-create")
+        self.assertEqual(self.factory.calls[-1][1]["agentOptions"], {"model": "m"})
+
+        resumed = self.agents.resume({"resumeSessionId": "s-resume"})
+        self.assertEqual(resumed["agent"].id, "s-resume")
+        self.assertEqual(self.factory.calls[-1][1]["kind"], "resume")
+        self.assertEqual(self.factory.calls[-1][1]["sessionId"], "s-resume")
+
+        data = _ClosableData("s-data")
+        from_data = self.agents.create_from_data(data, {"setup": lambda: None})
+        self.assertEqual(from_data["agent"].id, "s-data")
+        self.assertEqual(self.factory.calls[-1][1]["kind"], "data")
+        self.assertIs(self.factory.calls[-1][1]["data"], data)
+        self.assertFalse(data.closed)
+
+    def test_create_assigns_session_id_when_omitted(self):
+        self.agents.set_factory(self.factory)
+        handle = self.agents.create()
+        session_id = self.factory.calls[-1][1]["sessionId"]
+        self.assertEqual(handle["agent"].id, session_id)
+        self.assertEqual(len(session_id), 36)
+
+    def test_create_rejects_history_inputs(self):
+        self.agents.set_factory(self.factory)
+        for options in (
+            {"seed": ["x"]},
+            {"inheritedEventCount": 2},
+            {"parentSource": "s0"},
+            {"meta": {"isSeeded": True}},
+        ):
+            with self.subTest(options=options):
+                with self.assertRaises(RuntimeError) as caught:
+                    self.agents.create(options)
+                self.assertEqual(caught.exception.code, AGENT_INVALID_OPTIONS)
+        self.assertEqual(self.factory.calls, [])
+
+    def test_no_factory_message_and_closes_data(self):
+        data = _ClosableData()
+        with self.assertRaises(RuntimeError) as caught:
+            self.agents.create()
+        self.assertEqual(str(caught.exception), NO_FACTORY_MESSAGE)
+        with self.assertRaises(RuntimeError) as caught:
+            self.agents.create_from_data(data)
+        self.assertEqual(str(caught.exception), NO_FACTORY_MESSAGE)
+        self.assertTrue(data.closed)
+
+    def test_restore_mode_rejected_and_closes_data(self):
+        self.agents.set_factory(self.factory)
+        data = _ClosableData()
+        with self.assertRaises(RuntimeError) as caught:
+            self.agents.create_from_data(data, {"mode": "restore"})
+        self.assertEqual(caught.exception.code, AGENT_INVALID_OPTIONS)
+        self.assertTrue(data.closed)
+        self.assertEqual(self.factory.calls, [])
+
+    def test_duplicate_factory_fail_loud_then_clear(self):
+        disposer = self.agents.set_factory(self.factory)
+        with self.assertRaises(RuntimeError) as caught:
+            self.agents.set_factory(_RecordingFactory())
+        self.assertEqual(str(caught.exception), "an agent factory is already registered")
+        disposer()
+        replacement = _RecordingFactory()
+        self.agents.set_factory(replacement)
+        self.agents.create({"sessionId": "after-clear"})
+        self.assertEqual(len(replacement.calls), 1)
+        self.assertEqual(self.factory.calls, [])
+
+    def test_start_must_return_handle(self):
+        class _Bad:
+            def start(self, owner_ctx, request):
+                return owner_ctx
+        self.agents.set_factory(_Bad())
+        with self.assertRaises(RuntimeError) as caught:
+            self.agents.create({"sessionId": "bad"})
+        self.assertIn("{agent, dispose}", str(caught.exception))
 
 
 if __name__ == "__main__":
