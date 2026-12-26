@@ -74,11 +74,13 @@ def parse(text: str, descriptor: KvUnitDescriptor) -> UnitState:
     if not isinstance(stamped, (int, float)) or isinstance(stamped, bool):
         raise StorageError(
             "malformed-medium", f"unit {descriptor.name!r}: missing or foreign unit header")
-    if int(stamped) != descriptor.version:
+    stamped_int = int(stamped)
+    accepted = stamped_int == descriptor.version or stamped_int in descriptor.compatible_versions
+    if not accepted:
         raise StorageError(
             "version-mismatch",
-            f"unit {descriptor.name!r}: stored version {int(stamped)} != expected "
-            f"{descriptor.version}")
+            f"unit {descriptor.name!r}: stored version {stamped_int} is not "
+            f"{descriptor.version} or in {descriptor.compatible_versions}")
     tables_raw = document.get("tables")
     if not isinstance(tables_raw, dict):
         raise StorageError(

@@ -217,6 +217,36 @@ class TestJsonBackendSingle(_JsonBackendTestCase):
         self.assertEqual(cm.exception.code, "version-mismatch")
         await backend2.close()
 
+    async def test_single_layout_reads_compatible_version(self):
+        path = os.path.join(self.root, "payments.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({
+                "unit": {"name": "payments", "version": 1},
+                "global": None,
+                "tables": {
+                    "accounts": {
+                        "a1": {"name": "alice", "balance": 1},
+                    },
+                },
+            }, handle)
+        backend = JsonStorageBackend(self.root)
+        descriptor = KvUnitDescriptor(
+            name="payments",
+            version=2,
+            tables=("accounts",),
+            has_global=True,
+            compatible_versions=(1,),
+        )
+        unit = await backend.kv.open(descriptor)
+        snap = await unit.load_all()
+        self.assertEqual(snap["tables"]["accounts"]["a1"]["name"], "alice")
+        await unit.put_record("accounts", "a2", {"name": "bob", "balance": 2})
+        await unit.close()
+        with open(path, encoding="utf-8") as handle:
+            stored = json.load(handle)
+        self.assertEqual(stored["unit"]["version"], 2)
+        await backend.close()
+
     async def test_malformed_medium_rejected(self):
         with open(os.path.join(self.root, "payments.json"), "w", encoding="utf-8") as f:
             f.write("not json")
