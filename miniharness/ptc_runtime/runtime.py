@@ -63,6 +63,14 @@ MIN_LOG_MARKER_BYTES = 64
 
 _TRUNCATION_MARKER = "... [truncated]"
 
+
+def _coerce_sandbox_policy(policy: Any) -> dict | None:
+    if policy is None:
+        return None
+    if not isinstance(policy, dict):
+        raise ValueError("ptc-runtime-python: sandboxPolicy must be a mapping")
+    return policy
+
 #: 程序引导：把 bindings 以全局对象注入，运行异步 main。
 _BOOTSTRAP = r'''
 import asyncio, json, sys, traceback, types
@@ -236,7 +244,7 @@ class PythonPtcRuntime(PtcRuntime):
                     or budget > self._max_timeout_ms:
                 raise ValueError("ptc-runtime-python: run requires a valid resolved timeout")
             timeout_ms = min(budget, self._max_timeout_ms)
-        policy = request.sandboxPolicy
+        policy = _coerce_sandbox_policy(request.sandboxPolicy)
         if policy is not None:
             root = policy.get("workspaceRoot")
             if isinstance(root, str) and root != "":
@@ -249,6 +257,7 @@ class PythonPtcRuntime(PtcRuntime):
 
     async def run(self, spec: PtcRunSpec) -> PtcRunResult:
         """在一个全新 CPython 子进程中执行程序（上游 run；结局作为字段 resolve）。"""
+        _coerce_sandbox_policy(spec.sandboxPolicy)
         return await asyncio.to_thread(self._run_blocking, spec)
 
     # ---------- 同步子进程载体（在工作线程内跑，避免阻塞事件循环） ----------
@@ -261,7 +270,7 @@ class PythonPtcRuntime(PtcRuntime):
         }
         argv = [self._python, "-u", "-c", _BOOTSTRAP]
         sandbox_meta: PtcRunSandbox | None = None
-        policy = spec.sandboxPolicy
+        policy = _coerce_sandbox_policy(spec.sandboxPolicy)
         if policy is not None:
             mode = policy.get("mode")
             if mode != "danger-full-access":
