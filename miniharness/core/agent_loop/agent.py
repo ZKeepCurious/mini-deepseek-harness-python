@@ -339,6 +339,7 @@ class AgentLoop:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._work_event: asyncio.Event | None = None
         self._driver: asyncio.Task | None = None
+        self._disposed = False
         self._quiescent = False
         self._idle_waiters: list[asyncio.Future] = []
         # interrupt keep_inbox 的驻留队列：置位后 driver 不再自动续跑，
@@ -428,8 +429,14 @@ class AgentLoop:
         载体差异（同步模型）：上游先 await whenIdle 再拆 scope；mini 取消是
         协作式的，运行中回合在下一检查点中止——dispose 应在静默边界调用
         （测试/shutdown 处理器均如此）。
+
+        必须停掉 `_drive`：cancel() 在 idle 时空操作且不杀 driver，否则
+        `while True: await _work_event.wait()` 会在 loop 关闭时变成
+        "Task was destroyed but it is pending"。
         """
+        self._disposed = True
         self.cancel(cause="disposed")
+        self._stop_driver()
         self.scope.dispose()
         for disposer in reversed(self._projection_disposers):
             try:
@@ -481,6 +488,15 @@ class AgentLoop:
                     logger.warn(f"on_message_claimed hook threw: {error}")
 
     # ---------- 对外入口 ----------
+
+    def wake(self) -> None:
+        """唤醒 driver 消费已挂起的 inbox（对齐 session/resumeQueue）。"""
+        self._parked = False
+        try:
+            self.start_driver()
+        except RuntimeError:
+            pass
+        self._request_wake()
 
     def followup(self, content: str | dict, source: str = "user") -> None:
         """用户输入：先进 inbox，待 pre-step 通过后才 append 进日志。
@@ -601,6 +617,8 @@ class AgentLoop:
         if self._work_event is None:
             self._work_event = asyncio.Event()
             self._quiescent = True    # 启动即静默（无待处理工作）
+        if self._disposed:
+            return
         if self._driver is None or self._driver.done():
             self._driver = self._loop.create_task(self._drive())
 
@@ -658,6 +676,33 @@ class AgentLoop:
         if self._work_event is not None:
             self._work_event.set()
 
+    def _stop_driver(self) -> None:
+        """结束常驻 _drive 任务（dispose 路径；线程安全）。"""
+        driver = self._driver
+        work_event = self._work_event
+        loop = self._loop
+        self._driver = None
+        waiters, self._idle_waiters = self._idle_waiters, []
+        def _stop() -> None:
+            if work_event is not None:
+                work_event.set()
+            for fut in waiters:
+                if not fut.done():
+                    fut.cancel()
+            if driver is not None and not driver.done():
+                driver.cancel()
+        if driver is None and work_event is None and not waiters:
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if loop is not None and not loop.is_closed() and running is not loop:
+            if loop.is_running():
+                loop.call_soon_threadsafe(_stop)
+                return
+        _stop()
+
     async def _drive(self) -> None:
         """驱动主循环：等 work_event → 跑 pump 直至排空 → 结算 idle waiters。
 
@@ -666,8 +711,13 @@ class AgentLoop:
         steer/结算通知尚未被消费时提前返回（executor 先 append 后 wake 的
         happens-before 关系保证 inbox 检查必然看到该消息）。
         """
-        while True:
-            await self._work_event.wait()
+        while not self._disposed:
+            try:
+                await self._work_event.wait()
+            except asyncio.CancelledError:
+                return
+            if self._disposed:
+                return
             self._work_event.clear()
             self._quiescent = False
             # 内层 while：一次 wake 可排空多个回合（turn 按 next-turn 逐个消费，
@@ -676,6 +726,10 @@ class AgentLoop:
             while (self.inbox or self._continue) and not self._cancelled and not self._parked:
                 try:
                     await self._pump_async()
+                except asyncio.CancelledError:
+                    if self._cancelled:
+                        break
+                    raise
                 except Exception:
                     break   # 回合错误：驱动排空结束（对齐上游 kick 吞错后 idle），inbox 留给下次 wake
             if self.inbox or self._continue or self._work_event.is_set():
@@ -828,6 +882,14 @@ class AgentLoop:
                     }, this_arg=self._carrier)
                 if self._turn_end is not None and not self.inbox.next_step:
                     break
+        except asyncio.CancelledError:
+            # 协作式 cancel：activation/流桥以 CancelledError 退出，回合按
+            # 已写入的 aborted 闭合；不得把 driver 任务一并取消（否则
+            # when_idle_async 永不结算）。
+            if not self._cancelled:
+                raise
+            if self._turn_end is None:
+                self._turn_end = {"kind": "aborted", "reason": {"kind": "user"}}
         except ToolActivationError as e:
             failure = {"code": ToolActivationError.code, "message": str(e)}
             self._turn_end = {"kind": "error", "error": failure}
@@ -936,6 +998,12 @@ class AgentLoop:
                 messages, starts_request_series, assembly)
             concluded = await self._execute_tools_async(tool_calls)
             self._continue = bool(tool_calls)
+        except asyncio.CancelledError:
+            if not self._cancelled:
+                raise
+            if self._turn_end is None:
+                self._turn_end = {"kind": "aborted", "reason": {"kind": "user"}}
+            return {"kind": "aborted"}
         except BaseException as error:
             # 失败步恢复（上游 agent.ts:342-353）：为悬挂 tool 请求补保守 error
             # 结果后再让 step/end 落日志；恢复补记失败则以原错为 __cause__ 抛出。

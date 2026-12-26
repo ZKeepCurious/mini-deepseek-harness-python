@@ -236,11 +236,19 @@ class McpServerConnection:
             )
             generation.session = session
             try:
+                # ping 不能与 initialize 并发：stdio 写缓冲为 0 时会把
+                # 握手绞死。子进程死亡靠 lost 竞速 + 有界 initialize 超时。
                 await session.__aenter__()  # 启动 dispatcher（SDK 必须 before any request）
                 await self._run_rpc(generation, session.initialize(), "initialize",
                                     timeout_s=_CONNECT_OPEN_TIMEOUT_S)
-            except asyncio.TimeoutError as error:
-                raise RuntimeError(f"{self._label}: MCP handshake timed out") from error
+            except asyncio.CancelledError:
+                generation.lost.set()
+                raise
+            except Exception:
+                # 握手期崩溃必须置 lost，否则确认屏障空等；SDK
+                # session.__aexit__ 在 shield 下也可能不在超时内返回。
+                generation.lost.set()
+                raise
             if generation.lost.is_set():
                 raise RuntimeError(f"{self._label}: transport closed during handshake")
             self._snapshot_instructions(session)
@@ -323,6 +331,7 @@ class McpServerConnection:
         session = generation.session
         try:
             if session is not None:
+                # 必须在进入 session 的同一 task 里 aexit（anyio cancel scope）。
                 await session.__aexit__(None, None, None)
         except Exception as error:  # noqa: BLE001 - 关闭尽力而为，仍走确认屏障
             logger.debug("%s: session exit: %s", self._label, error)
@@ -445,6 +454,27 @@ class McpServerConnection:
             except Exception:  # noqa: BLE001 - 轮询超时后重查条件
                 pass
 
+    def _retrieve_future(self, fut: asyncio.Future) -> None:
+        """取出 Future 结果/异常，避免 loop 关闭时 'exception never retrieved'。"""
+        if not fut.done() or fut.cancelled():
+            return
+        with contextlib.suppress(Exception):
+            fut.exception()
+
+    async def _abandon_pending(self, pending: set) -> None:
+        """取消未完成 Future，但只短等；SDK anyio CancelScope(shield) 可能永不结束。"""
+        if not pending:
+            return
+        for fut in pending:
+            if not fut.done():
+                fut.cancel()
+        await asyncio.wait(pending, timeout=0.2)
+        for fut in pending:
+            if fut.done():
+                self._retrieve_future(fut)
+            else:
+                fut.add_done_callback(self._retrieve_future)
+
     async def _run_rpc(self, generation: _Generation, coro: Coroutine, op: str,
                        timeout_s: float = _RPC_TIMEOUT_S) -> Any:
         """运行握手期 RPC，与代丢失信号竞速；任一边先到即终止。
@@ -454,17 +484,19 @@ class McpServerConnection:
         """
         rpc = asyncio.ensure_future(coro)
         lost = asyncio.ensure_future(generation.lost.wait())
-        done, pending = await asyncio.wait(
-            {rpc, lost}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
-        if pending:
-            for fut in pending:
-                fut.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-        if lost in done:
-            raise RuntimeError(f"{self._label}: transport closed during {op}")
-        if rpc in done:
-            return rpc.result()
-        raise RuntimeError(f"{self._label}: {op} RPC timed out")
+        try:
+            done, pending = await asyncio.wait(
+                {rpc, lost}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+            await self._abandon_pending(pending)
+            self._retrieve_future(rpc)
+            if generation.lost.is_set() or lost in done:
+                raise RuntimeError(f"{self._label}: transport closed during {op}")
+            if rpc.done() and not rpc.cancelled():
+                return rpc.result()
+            raise RuntimeError(f"{self._label}: {op} RPC timed out")
+        except asyncio.CancelledError:
+            await self._abandon_pending({rpc, lost})
+            raise
 
     async def _watchdog_loop(self, generation: _Generation) -> None:
         """周期性 ping 检测服务存活。

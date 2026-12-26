@@ -322,6 +322,7 @@ class TestFixtureHTTP(unittest.TestCase):
 
 class TestDisconnectReconnect(unittest.TestCase):
     @patch("miniharness.mcp.connection._LIFELINE_INTERVAL_S", 0.3)
+    @patch("miniharness.mcp.connection._LIFELINE_TIMEOUT_S", 0.5)
     def test_die_after_triggers_reconnect_disabled(self):
         ctx = Context()
         reg = ToolRegistry(ctx)
@@ -341,6 +342,8 @@ class TestDisconnectReconnect(unittest.TestCase):
             conn.dispose()
 
     @patch("miniharness.mcp.connection._LIFELINE_INTERVAL_S", 0.3)
+    @patch("miniharness.mcp.connection._LIFELINE_TIMEOUT_S", 0.5)
+    @patch("miniharness.mcp.connection._CONNECT_OPEN_TIMEOUT_S", 2.0)
     def test_budget_exhaustion(self):
         ctx = Context()
         reg = ToolRegistry(ctx)
@@ -351,7 +354,9 @@ class TestDisconnectReconnect(unittest.TestCase):
                   "toolCallTimeoutMs": 200}
         try:
             conn = run(apply(ctx, config))
-            deadline = time.monotonic() + 15
+            # maxAttempts=3 要对满 4 次连续失败才 give up（上游 `>`）；
+            # 握手超时压到 2s，避免 SDK 在子进程死后把 initialize 挂满 30s。
+            deadline = time.monotonic() + 25
             while (conn._state != "stopped" or conn._disposers) \
                     and time.monotonic() < deadline:
                 time.sleep(0.1)
