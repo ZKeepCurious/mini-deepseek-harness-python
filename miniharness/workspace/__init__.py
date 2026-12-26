@@ -23,7 +23,9 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from ..core.home_paths import dsh_home_path, expand_home_path
 from ..core.scope import Context, Service
+from .persistence import LoadedWorkspaceRegistry, load_workspace_registry, save_workspace_registry
 
 __all__ = [
     "SessionActivity",
@@ -32,11 +34,16 @@ __all__ = [
     "SessionActivityKindMap",
     "Workspace",
     "WorkspaceActiveSessionError",
+    "WorkspaceActiveSessionsError",
     "WorkspaceArchivedSessionPinError",
+    "WorkspaceEnvironmentInvalidError",
+    "WorkspaceEnvironmentUnknownError",
+    "WorkspaceSessionOwnedError",
     "WorkspaceOrderInvalidError",
     "WorkspaceService",
     "WorkspaceUnknownSessionError",
     "default_workspace_title",
+    "directory_resource_paths_for_session",
     "fully_qualified_workspace_path",
     "install_workspaces",
     "realpath_normalize",
@@ -82,6 +89,24 @@ class WorkspaceMoveInvalidError(Exception):
     """会话不在工作区的手动顺序里（对齐上游 WorkspaceMoveInvalidError）。"""
 
 
+class WorkspaceEnvironmentInvalidError(Exception):
+    """环境资源非法（目录重复、缺失或不可解析）。"""
+
+
+class WorkspaceEnvironmentUnknownError(Exception):
+    def __init__(self, environment_id: str):
+        super().__init__(f'unknown environment "{environment_id}"')
+        self.environment_id = environment_id
+
+
+class WorkspaceSessionOwnedError(Exception):
+    def __init__(self, session_id: str, workspace_id: str):
+        super().__init__(
+            f'session "{session_id}" is already accounted in workspace "{workspace_id}"')
+        self.session_id = session_id
+        self.workspace_id = workspace_id
+
+
 class WorkspaceUnknownSessionError(Exception):
     """归档/取消归档引用了注册表未知的会话（对齐上游 WorkspaceUnknownSessionError）。"""
 
@@ -102,6 +127,19 @@ class WorkspaceActiveSessionError(Exception):
             f'cannot archive session "{session_id}": the session is active ({kinds})')
         self.session_id = session_id
         self.activity = list(activity)
+
+
+class WorkspaceActiveSessionsError(Exception):
+    """`archiveAllSessions` 发现至少一个活跃成员；未写入（对齐上游
+    `WorkspaceActiveSessionsError`）。"""
+
+    def __init__(self, workspace_id: str, sessions: list[dict]):
+        ids = ", ".join(entry["sessionId"] for entry in sessions)
+        super().__init__(
+            f"cannot archive the sessions of workspace '{workspace_id}': "
+            f"{len(sessions)} session(s) are active ({ids})")
+        self.workspace_id = workspace_id
+        self.sessions = list(sessions)
 
 
 class WorkspaceArchivedSessionPinError(Exception):
@@ -167,6 +205,11 @@ class Workspace:
     def sessionIds(self) -> list:
         return list(self._record["sessionIds"])
 
+    @property
+    def defaultEnvironmentId(self) -> str | None:
+        env_id = self._record.get("defaultEnvironmentId")
+        return env_id if isinstance(env_id, str) else None
+
     async def set_title(self, title: str) -> None:
         self.set_title_now(title)
 
@@ -178,13 +221,11 @@ class Workspace:
     async def attach_session(self, session_id: str) -> None:
         if session_id in self._record["sessionIds"]:
             return
-        cwd = self._service._session_cwd(session_id)
-        if cwd is None:
+        if not self._service._known_session(session_id):
             raise ValueError(f"unknown session: {session_id}")
-        canonical = realpath_normalize(cwd)
-        if canonical != self.path:
-            raise ValueError(
-                f"session {session_id} cwd does not match workspace {self.path}")
+        owner = self._service.resolve_by_session(session_id)
+        if owner is not None and owner.id != self.id:
+            raise WorkspaceSessionOwnedError(session_id, owner.id)
         self._record["sessionIds"].insert(0, session_id)
         self._service._mutate(self._record)
         self._service._notify("upsert", workspace=self)
@@ -227,10 +268,20 @@ class WorkspaceService(Service):
 
     provide = "workspaces"
 
-    def __init__(self, ctx: Context, *, root: str | None = None):
+    def __init__(
+        self,
+        ctx: Context,
+        *,
+        root: str | None = None,
+        storage_root: str | None = None,
+    ):
         super().__init__(ctx, "workspaces")
         base = root or os.path.join(os.path.expanduser("~"), ".miniharness")
         self._file = os.path.join(base, "workspaces.json")
+        self._storage_root = expand_home_path(
+            storage_root if storage_root is not None else dsh_home_path("storages"))
+        self._registry: LoadedWorkspaceRegistry | None = None
+        self._environments: dict[str, dict] = {}
         self._records: dict = {}
         self._order: list[str] = []
         self._archived: list[str] = []
@@ -241,41 +292,66 @@ class WorkspaceService(Service):
     # ---------- 持久化 ----------
 
     def _load(self) -> None:
-        try:
-            raw = pathlib.Path(self._file).read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return
-        data = json.loads(raw)
-        self._records = {record["id"]: record for record in data.get("workspaces", [])}
-        order = data.get("order")
-        if isinstance(order, list):
-            known = [wid for wid in order if wid in self._records]
-            rest = [wid for wid in self._records if wid not in known]
-            self._order = known + rest
-        else:
-            self._order = list(self._records.keys())
-        archived = data.get("archivedSessionIds")
-        self._archived = [sid for sid in archived] if isinstance(archived, list) else []
-        pinned = data.get("pinnedSessionIds")
-        self._pinned = [sid for sid in pinned] if isinstance(pinned, list) else []
-        default_id = data.get("defaultWorkspaceId")
-        self._default_workspace_id = default_id if isinstance(default_id, str) else None
+        loaded = load_workspace_registry(
+            legacy_file=self._file,
+            storage_root=self._storage_root,
+        )
+        self._registry = loaded
+        self._environments = dict(loaded.environments)
+        self._records = dict(loaded.records)
+        self._order = list(loaded.order)
+        self._archived = list(loaded.archived_session_ids)
+        self._pinned = list(loaded.pinned_session_ids)
+        self._default_workspace_id = loaded.default_workspace_id
+        self._ensure_environment_accounts()
+
+    def _ensure_environment_accounts(self) -> None:
+        for workspace_id, row in self._records.items():
+            env_id = row.get("defaultEnvironmentId")
+            if not isinstance(env_id, str) or env_id == "":
+                env_id = f"{workspace_id}-env"
+                row["defaultEnvironmentId"] = env_id
+            path = row.get("path")
+            if not isinstance(path, str):
+                continue
+            created = row.get("createdAt") or _now_iso()
+            updated = row.get("updatedAt") or created
+            if env_id not in self._environments:
+                self._environments[env_id] = {
+                    "resources": [{"kind": "dir", "path": path}],
+                    "createdAt": created,
+                    "updatedAt": updated,
+                }
 
     def _flush(self) -> None:
-        os.makedirs(os.path.dirname(self._file), exist_ok=True)
-        payload = json.dumps({
-            "workspaces": list(self._records.values()),
-            "order": list(self._order),
-            "archivedSessionIds": list(self._archived),
-            "pinnedSessionIds": list(self._pinned),
-            "defaultWorkspaceId": self._default_workspace_id,
-        }, ensure_ascii=False, indent=2)
-        tmp = self._file + ".tmp"
-        pathlib.Path(tmp).write_text(payload, encoding="utf-8")
-        os.replace(tmp, self._file)
+        loaded = LoadedWorkspaceRegistry(
+            mode=self._registry.mode if self._registry is not None else "legacy",
+            records=self._records,
+            order=self._order,
+            archived_session_ids=self._archived,
+            pinned_session_ids=self._pinned,
+            default_workspace_id=self._default_workspace_id,
+            environments=self._environments,
+            legacy_file=self._file,
+            domain_file=(
+                self._registry.domain_file
+                if self._registry is not None
+                else os.path.join(self._storage_root, "workspace.json")
+            ),
+        )
+        save_workspace_registry(loaded)
+        if self._registry is not None:
+            self._registry = loaded
 
     def _mutate(self, record: dict) -> None:
         record["updatedAt"] = _now_iso()
+        env_id = record.get("defaultEnvironmentId")
+        if isinstance(env_id, str) and env_id in self._environments:
+            self._environments[env_id] = {
+                **self._environments[env_id],
+                "resources": [{"kind": "dir", "path": record["path"]}],
+                "updatedAt": record["updatedAt"],
+            }
         self._flush()
 
     def _session_cwd(self, session_id: str) -> str | None:
@@ -308,16 +384,22 @@ class WorkspaceService(Service):
         canonical = realpath_normalize(path)
         if not os.path.isdir(canonical):
             raise FileNotFoundError(canonical)
-        for record in self._records.values():
-            if record["path"] == canonical:
-                raise ValueError(f"workspace already exists for {canonical}")
+        workspace_id = uuid.uuid4().hex
+        created_at = _now_iso()
+        env_id = f"{workspace_id}-env"
         record = {
-            "id": uuid.uuid4().hex,
+            "id": workspace_id,
             "path": canonical,
             "title": title if title is not None else default_workspace_title(canonical),
             "sessionIds": [],
-            "createdAt": _now_iso(),
-            "updatedAt": _now_iso(),
+            "createdAt": created_at,
+            "updatedAt": created_at,
+            "defaultEnvironmentId": env_id,
+        }
+        self._environments[env_id] = {
+            "resources": [{"kind": "dir", "path": canonical}],
+            "createdAt": created_at,
+            "updatedAt": created_at,
         }
         self._records[record["id"]] = record
         self._order.append(record["id"])
@@ -358,15 +440,108 @@ class WorkspaceService(Service):
         return workspace
 
     def resolve_by_path(self, path: str) -> Workspace | None:
-        """按 canonical 路径解析现有工作区（对齐上游 resolveByPath）。"""
+        """按主目录解析注册顺序中首个工作区（对齐上游 resolveByPath）。"""
+        matches = self.find_by_main_directory(path)
+        return matches[0] if matches else None
+
+    def find_by_main_directory(self, directory: str) -> list[Workspace]:
+        """主目录物理路径匹配的全部工作区（注册顺序）。"""
         try:
-            canonical = realpath_normalize(path)
-        except TypeError:
-            return None
-        for record in self._records.values():
-            if record["path"] == canonical:
-                return Workspace(self, record)
-        return None
+            canonical = realpath_normalize(directory)
+        except (TypeError, OSError):
+            return []
+        matches: list[Workspace] = []
+        for workspace in self.list():
+            try:
+                ws_path = realpath_normalize(workspace.path)
+            except (TypeError, OSError):
+                ws_path = workspace.path
+            if ws_path == canonical:
+                matches.append(workspace)
+        return matches
+
+    def get_environment(self, environment_id: str) -> dict | None:
+        env = self._environments.get(environment_id)
+        return dict(env) if isinstance(env, dict) else None
+
+    def environment_ids(self) -> list[str]:
+        return list(self._environments.keys())
+
+    def check_resources_now(self, resources: list[dict]) -> list[str]:
+        unavailable: list[str] = []
+        for resource in resources:
+            if not isinstance(resource, dict) or resource.get("kind") != "dir":
+                unavailable.append("")
+                continue
+            path = resource.get("path")
+            if not isinstance(path, str):
+                unavailable.append("")
+                continue
+            try:
+                canonical = realpath_normalize(path)
+            except (TypeError, OSError):
+                unavailable.append(path)
+                continue
+            if not os.path.isdir(canonical):
+                unavailable.append(path)
+        return unavailable
+
+    def set_environment_resources_now(self, environment_id: str,
+                                      resources: list[dict]) -> dict:
+        if environment_id not in self._environments:
+            raise WorkspaceEnvironmentUnknownError(environment_id)
+        if not isinstance(resources, list) or not resources:
+            raise WorkspaceEnvironmentInvalidError(
+                "an environment needs at least one directory")
+        stored_paths = {
+            row.get("path")
+            for row in self._environments[environment_id].get("resources") or []
+            if isinstance(row, dict)
+        }
+        normalized: list[dict] = []
+        seen: set[str] = set()
+        for resource in resources:
+            if not isinstance(resource, dict) or resource.get("kind") != "dir":
+                raise WorkspaceEnvironmentInvalidError(
+                    "environment resources must be directory entries")
+            path = resource.get("path")
+            if not isinstance(path, str) or path == "":
+                raise WorkspaceEnvironmentInvalidError(
+                    "environment directory path must be a non-empty string")
+            if path in stored_paths:
+                canonical = path
+            else:
+                canonical = realpath_normalize(path)
+            if canonical in seen:
+                raise WorkspaceEnvironmentInvalidError(
+                    f"environment directory {canonical!r} is listed twice")
+            seen.add(canonical)
+            normalized.append({"kind": "dir", "path": canonical})
+        main_path = normalized[0]["path"]
+        updated_at = _now_iso()
+        self._environments[environment_id] = {
+            "resources": normalized,
+            "createdAt": self._environments[environment_id].get("createdAt", updated_at),
+            "updatedAt": updated_at,
+        }
+        owner: Workspace | None = None
+        for workspace in self.list():
+            if workspace.defaultEnvironmentId == environment_id:
+                owner = workspace
+                break
+        if owner is not None:
+            owner._record["path"] = main_path
+            owner._record["updatedAt"] = updated_at
+            self._records[owner.id] = owner._record
+            self._flush()
+            self._notify("environment", environmentId=environment_id,
+                         environment=self._environments[environment_id])
+            self._notify("upsert", workspace=owner)
+        else:
+            self._flush()
+            self._notify("environment", environmentId=environment_id,
+                         environment=self._environments[environment_id])
+        return dict(self._environments[environment_id])
 
     def list(self) -> list:
         ordered = [self._records[wid] for wid in self._order if wid in self._records]
@@ -378,6 +553,12 @@ class WorkspaceService(Service):
     def get(self, workspace_id: str) -> Workspace | None:
         record = self._records.get(workspace_id)
         return Workspace(self, record) if record is not None else None
+
+    def resolve_by_session(self, session_id: str) -> Workspace | None:
+        for workspace in self.list():
+            if session_id in workspace.sessionIds:
+                return workspace
+        return None
 
     async def remove(self, workspace_id: str) -> None:
         if self._records.pop(workspace_id, None) is None:
@@ -467,6 +648,35 @@ class WorkspaceService(Service):
             self._flush()
             self._notify("archived", archivedSessionIds=list(self._archived))
 
+    async def archive_all_sessions(self, workspace_id: str) -> list[str] | None:
+        """归档工作区名下全部未归档会话（对齐上游 archiveAllSessions）。"""
+        entity = self.get(workspace_id)
+        if entity is None:
+            return None
+        archived_set = set(self._archived)
+        candidates = [sid for sid in entity.sessionIds if sid not in archived_set]
+        if not candidates:
+            return []
+        active: list[dict] = []
+        for session_id in candidates:
+            activity = await self.ctx.awaterfall(
+                "workspace/session-activity", {"sessionId": session_id},
+                base=lambda _payload: [])
+            if activity:
+                active.append({"sessionId": session_id, "activity": list(activity)})
+        if active:
+            raise WorkspaceActiveSessionsError(workspace_id, active)
+        added = set(candidates)
+        self._archived.extend(candidates)
+        had_pins = [sid for sid in self._pinned if sid in added]
+        if had_pins:
+            self._pinned = [sid for sid in self._pinned if sid not in added]
+        self._flush()
+        self._notify("archived", archivedSessionIds=list(self._archived))
+        if had_pins:
+            self._notify("pinned", pinnedSessionIds=list(self._pinned))
+        return candidates
+
     # ---------- 置顶会话集 ----------
 
     @property
@@ -502,9 +712,37 @@ class WorkspaceService(Service):
         self._notify("pinned", pinnedSessionIds=list(self._pinned))
 
 
-def install_workspaces(ctx: Context, *, root: str | None = None) -> WorkspaceService:
+def directory_resource_paths_for_session(
+    registry: WorkspaceService | None, session_id: str,
+) -> list[str]:
+    """会话所属工作区环境的 `dir` 资源路径；无多资源时回退工作区根路径。"""
+    if registry is None:
+        return []
+    workspace = registry.resolve_by_session(session_id)
+    if workspace is None:
+        return []
+    env_id = workspace.defaultEnvironmentId
+    if env_id:
+        env = registry.get_environment(env_id)
+        if env is not None:
+            paths: list[str] = []
+            for resource in env.get("resources") or []:
+                if (isinstance(resource, dict) and resource.get("kind") == "dir"
+                        and isinstance(resource.get("path"), str) and resource["path"] != ""):
+                    paths.append(resource["path"])
+            if paths:
+                return paths
+    return [workspace.path] if workspace.path else []
+
+
+def install_workspaces(
+    ctx: Context,
+    *,
+    root: str | None = None,
+    storage_root: str | None = None,
+) -> WorkspaceService:
     """幂等装配工作区注册表（`ctx.workspaces`）。"""
     existing = ctx.get("workspaces")
     if existing is not None:
         return existing
-    return WorkspaceService(ctx, root=root)
+    return WorkspaceService(ctx, root=root, storage_root=storage_root)

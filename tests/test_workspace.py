@@ -1,7 +1,10 @@
 """workspace 域验收（对齐 packages/workspace/workspace）。"""
+import json
 import os
 import tempfile
 import unittest
+
+from miniharness.migration import build_workspace_unit_v3_from_mini_registry
 
 from miniharness.core.scope import Context
 from miniharness.core.session_store import SessionStore
@@ -12,6 +15,7 @@ from miniharness.workspace import (
     WorkspaceActiveSessionError,
     WorkspaceArchivedSessionPinError,
     WorkspaceService,
+    WorkspaceSessionOwnedError,
     WorkspaceUnknownSessionError,
     default_workspace_title,
     fully_qualified_workspace_path,
@@ -50,27 +54,30 @@ class WorkspaceCase(unittest.IsolatedAsyncioTestCase):
     def _session(self, session_id: str, cwd: str):
         return self.store.create(session_id, {"meta": {"cwd": cwd}})
 
-    async def test_create_default_title_and_duplicate(self):
+    async def test_create_default_title_and_same_path_allowed(self):
         ws = await self.service.create(self.ws_dir)
         self.assertEqual(ws.title, "proj")
         self.assertEqual(ws.path, os.path.realpath(self.ws_dir))
         self.assertEqual(ws.status(), "ok")
-        with self.assertRaisesRegex(ValueError, "already exists"):
-            await self.service.create(self.ws_dir)
+        other = await self.service.create(self.ws_dir)
+        self.assertNotEqual(other.id, ws.id)
+        self.assertEqual(other.path, ws.path)
 
     async def test_create_requires_existing_directory(self):
         with self.assertRaises(FileNotFoundError):
             await self.service.create(os.path.join(self.root, "nope"))
 
-    async def test_attach_requires_matching_cwd(self):
+    async def test_attach_without_cwd_match_and_ownership(self):
         ws = await self.service.create(self.ws_dir)
         self._session("s1", self.ws_dir)
         await ws.attach_session("s1")
         self.assertEqual(ws.sessionIds, ["s1"])
         other = os.path.join(self.root, "other")
         os.makedirs(other)
+        ws2 = await self.service.create(other)
         self._session("s2", other)
-        with self.assertRaisesRegex(ValueError, "does not match"):
+        await ws2.attach_session("s2")
+        with self.assertRaises(WorkspaceSessionOwnedError):
             await ws.attach_session("s2")
         with self.assertRaisesRegex(ValueError, "unknown session"):
             await ws.attach_session("missing")
@@ -227,6 +234,39 @@ class WorkspaceCase(unittest.IsolatedAsyncioTestCase):
             ToolRegistry(ctx2)
             reloaded = WorkspaceService(ctx2, root=self.home.name)
             self.assertEqual(reloaded.pinnedSessionIds, ["s1"])
+        finally:
+            ctx2.dispose()
+
+    async def test_loads_workspace_domain_v3_unit(self):
+        storage = os.path.join(self.root, "storages")
+        os.makedirs(storage)
+        canonical = os.path.realpath(self.ws_dir)
+        unit = build_workspace_unit_v3_from_mini_registry({
+            "workspaces": [{
+                "id": "w1",
+                "title": "proj",
+                "path": canonical,
+                "sessionIds": ["s1"],
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+            }],
+            "order": ["w1"],
+            "archivedSessionIds": [],
+            "pinnedSessionIds": ["s1"],
+            "defaultWorkspaceId": "w1",
+        })
+        with open(os.path.join(storage, "workspace.json"), "w", encoding="utf-8") as handle:
+            json.dump(unit, handle)
+        ctx2 = Context(name="domain-v3")
+        try:
+            ToolRegistry(ctx2)
+            SessionStore(ctx2)
+            loaded = WorkspaceService(ctx2, root=self.home.name, storage_root=storage)
+            workspaces = loaded.list()
+            self.assertEqual(len(workspaces), 1)
+            self.assertEqual(workspaces[0].path, canonical)
+            self.assertEqual(workspaces[0].sessionIds, ["s1"])
+            self.assertEqual(loaded.pinnedSessionIds, ["s1"])
         finally:
             ctx2.dispose()
 

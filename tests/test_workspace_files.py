@@ -4,6 +4,7 @@
 """
 
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -98,6 +99,23 @@ class WorkspaceFilesCase(unittest.TestCase):
         self.assertEqual(self._code(lambda: controller.read_bytes(self.scope, path, {})),
                          "workspace-file/too-large")
 
+    def test_list_across_multiple_workspace_roots(self):
+        second = os.path.join(os.path.dirname(self.root), "second-root")
+        os.makedirs(second, exist_ok=True)
+        self.addCleanup(lambda: shutil.rmtree(second, ignore_errors=True))
+        self._write("main.txt", b"m")
+        with open(os.path.join(second, "side.txt"), "wb") as handle:
+            handle.write(b"s")
+        scope = {
+            "sessionId": "s",
+            "workspaceRoot": self.root,
+            "workspaceRoots": [self.root, second],
+        }
+        main = self.controller.list(scope, self.root)
+        side = self.controller.list(scope, second)
+        self.assertEqual([entry["name"] for entry in main["entries"]], ["main.txt"])
+        self.assertEqual([entry["name"] for entry in side["entries"]], ["side.txt"])
+
     def test_list_directory_bounds_and_confinement(self):
         self._write("dir/one.txt", b"1")
         self._write("dir/two.txt", b"22")
@@ -176,6 +194,18 @@ class WorkspaceFilesCase(unittest.TestCase):
         self.assertEqual(
             self._code(lambda: self.controller.changes(self.scope, missing_parent)),
             "workspace-file/watch-unsupported")
+
+
+    def test_search_matches_file_name(self):
+        self._write("src/foo.py", b"print('hi')\n")
+        result = self.controller.search(self.scope, {"query": "foo"})
+        paths = {row["path"] for row in result["matches"]}
+        self.assertIn("src/foo.py", paths)
+
+    def test_search_rejects_blank_query(self):
+        self.assertEqual(
+            self._code(lambda: self.controller.search(self.scope, {"query": "   "})),
+            "gateway/bad-request")
 
 
 if __name__ == "__main__":

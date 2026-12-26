@@ -31,7 +31,10 @@ from ..core.agent_loop.resident_loop import run_on_resident
 from ..core.scope import Context, Service
 from ..workspace import (
     WorkspaceActiveSessionError,
+    WorkspaceActiveSessionsError,
     WorkspaceArchivedSessionPinError,
+    WorkspaceEnvironmentInvalidError,
+    WorkspaceEnvironmentUnknownError,
     WorkspaceMoveInvalidError,
     WorkspaceOrderInvalidError,
     WorkspaceUnknownSessionError,
@@ -71,9 +74,18 @@ class WorkspaceFault(Exception):
         self.details = details or {}
 
 
+def environment_view(environment_id: str, record: dict) -> dict:
+    return {
+        "environmentId": environment_id,
+        "resources": list(record.get("resources") or []),
+        "createdAt": record["createdAt"],
+        "updatedAt": record.get("updatedAt", record["createdAt"]),
+    }
+
+
 def workspace_view(workspace: Any) -> dict:
     """把一个权威工作区实体投影为其 Remote 值（feed.ts workspaceView）。"""
-    return {
+    view = {
         "workspaceId": workspace.id,
         "path": workspace.path,
         "title": workspace.title,
@@ -81,6 +93,10 @@ def workspace_view(workspace: Any) -> dict:
         "createdAt": workspace.createdAt,
         "updatedAt": workspace.updatedAt,
     }
+    env_id = workspace.defaultEnvironmentId
+    if env_id is not None:
+        view["defaultEnvironmentId"] = env_id
+    return view
 
 
 def _activity_view(activity: list) -> list[dict]:
@@ -109,6 +125,17 @@ def _frame_of(payload: dict) -> dict | None:
         return {"type": "archived", "archivedSessionIds": list(payload["archivedSessionIds"])}
     if kind == "pinned":
         return {"type": "pinned", "pinnedSessionIds": list(payload["pinnedSessionIds"])}
+    if kind == "environment":
+        env_id = payload.get("environmentId")
+        env = payload.get("environment")
+        if not isinstance(env_id, str) or not isinstance(env, dict):
+            return None
+        return {"type": "environment", "environment": environment_view(env_id, env)}
+    if kind == "environmentRemoved":
+        env_id = payload.get("environmentId")
+        if not isinstance(env_id, str):
+            return None
+        return {"type": "environmentRemoved", "environmentId": env_id}
     return None
 
 
@@ -282,6 +309,27 @@ class WorkspaceController(Service):
         self._registry().unarchive_session(request.get("sessionId"))
         return {"archivedSessionIds": self._registry().archivedSessionIds}
 
+    def archive_all_sessions(self, request: dict) -> dict:
+        workspace_id = request.get("workspaceId")
+        try:
+            newly = run_on_resident(
+                self._registry().archive_all_sessions(workspace_id))
+        except WorkspaceActiveSessionsError as error:
+            sessions = [
+                {"sessionId": entry["sessionId"],
+                 "activity": _activity_view(entry["activity"])}
+                for entry in error.sessions
+            ]
+            raise WorkspaceFault(
+                "workspace/sessions-active", str(error),
+                {"workspaceId": error.workspace_id, "sessions": sessions}) from error
+        if newly is None:
+            raise self._not_found(workspace_id)
+        return {
+            "archivedSessionIds": self._registry().archivedSessionIds,
+            "newlyArchivedSessionIds": list(newly),
+        }
+
     def pin_session(self, request: dict) -> dict:
         """把已知未归档会话置顶到未置顶会话之前（对齐上游 pinSession）。"""
         session_id = request.get("sessionId")
@@ -307,11 +355,56 @@ class WorkspaceController(Service):
 
     # ---------- 读面 ----------
 
+    def check_resources(self, request: dict) -> dict:
+        resources = request.get("resources")
+        if not isinstance(resources, list):
+            raise WorkspaceFault("gateway/bad-request",
+                                 "resources must be an array", {})
+        unavailable = self._registry().check_resources_now(resources)
+        return {"unavailable": unavailable}
+
+    def update_environment(self, request: dict) -> dict:
+        environment_id = request.get("environmentId")
+        resources = request.get("resources")
+        if not isinstance(environment_id, str) or environment_id == "":
+            raise WorkspaceFault("gateway/bad-request",
+                                 "environmentId is required", {})
+        if not isinstance(resources, list):
+            raise WorkspaceFault("gateway/bad-request",
+                                 "resources must be an array", {})
+        with self._tail:
+            try:
+                record = self._registry().set_environment_resources_now(
+                    environment_id, resources)
+            except WorkspaceEnvironmentUnknownError as error:
+                raise WorkspaceFault(
+                    "workspace/environment-not-found", str(error),
+                    {"environmentId": environment_id}) from error
+            except WorkspaceEnvironmentInvalidError as error:
+                raise WorkspaceFault(
+                    "workspace/environment-resources-invalid", str(error),
+                    {"environmentId": environment_id}) from error
+        return {"environment": environment_view(environment_id, record)}
+
     def baseline(self) -> dict:
         registry = self._registry()
-        return {"items": [workspace_view(workspace) for workspace in registry.list()],
-                "archivedSessionIds": registry.archivedSessionIds,
-                "pinnedSessionIds": registry.pinnedSessionIds}
+        environments = []
+        seen: set[str] = set()
+        for workspace in registry.list():
+            env_id = workspace.defaultEnvironmentId
+            if env_id is None or env_id in seen:
+                continue
+            record = registry.get_environment(env_id)
+            if record is None:
+                continue
+            seen.add(env_id)
+            environments.append(environment_view(env_id, record))
+        return {
+            "items": [workspace_view(workspace) for workspace in registry.list()],
+            "environments": environments,
+            "archivedSessionIds": registry.archivedSessionIds,
+            "pinnedSessionIds": registry.pinnedSessionIds,
+        }
 
     # ---------- 内部 ----------
 

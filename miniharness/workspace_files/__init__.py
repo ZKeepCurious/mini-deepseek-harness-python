@@ -47,6 +47,13 @@ WORKSPACE_FILE_CONFIG_DEFAULTS = {
     "maxFileBytes": 32 * 1024 * 1024,
     "maxLines": 5000,
     "maxEntries": 2000,
+    "search": {
+        "maxResults": 512,
+        "maxEntries": 100_000,
+        "graceMs": 3000,
+        "timeoutMs": 30_000,
+        "stderrMaxBytes": 65_536,
+    },
 }
 
 #: 文本永不携带的字节：其出现把一页标记为二进制（index.ts:95）。
@@ -62,16 +69,33 @@ class WorkspaceFileFault(Exception):
         self.details = details or {}
 
 
+def _scope_roots(scope: dict) -> list[str]:
+    roots = scope.get("workspaceRoots")
+    if isinstance(roots, list):
+        cleaned = [row for row in roots if isinstance(row, str) and row != ""]
+        if cleaned:
+            return cleaned
+    root = (scope or {}).get("workspaceRoot")
+    return [root] if isinstance(root, str) and root else []
+
+
 def resolve_config(config: dict | None = None) -> dict:
     resolved = dict(WORKSPACE_FILE_CONFIG_DEFAULTS)
     for key, value in dict(config or {}).items():
         if value is not None:
             resolved[key] = value
+    search = dict(WORKSPACE_FILE_CONFIG_DEFAULTS["search"])
+    search.update(dict(resolved.get("search") or {}))
+    resolved["search"] = search
     for key, minimum in (("maxBytes", 1), ("maxFileBytes", 1),
                          ("maxLines", 1), ("maxEntries", 1)):
         value = resolved[key]
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
             raise ValueError(f"workspace-files: {key} must be an integer >= {minimum}")
+    for key, minimum in (("maxResults", 1), ("maxEntries", 1)):
+        value = resolved["search"][key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ValueError(f"workspace-files: search.{key} must be an integer >= {minimum}")
     return resolved
 
 
@@ -238,13 +262,16 @@ class WorkspaceFiles(Service):
     def list(self, scope: dict, path: str) -> dict:
         return self._drive(self._list_async(scope, path), path)
 
+    def search(self, scope: dict, request: dict) -> dict:
+        return self._drive(self._search_async(scope, request), ".")
+
     def changes(self, scope: dict, path: str) -> WorkspaceChanges:
-        root = (scope or {}).get("workspaceRoot")
-        if not isinstance(root, str) or not root:
+        roots = _scope_roots(scope or {})
+        if not roots:
             raise WorkspaceFileFault("gateway/bad-request", "workspace root is required", {})
         if not isinstance(path, str) or path == "":
             raise WorkspaceFileFault("gateway/bad-request", "path is required", {})
-        return WorkspaceChanges(self, root, path)
+        return WorkspaceChanges(self, roots[0], path)
 
     # ---------- fs 异步面（在常驻循环上执行） ----------
 
@@ -252,13 +279,31 @@ class WorkspaceFiles(Service):
         if not isinstance(path, str) or path == "":
             raise WorkspaceFileFault("gateway/bad-request", "path is required", {})
         fs = self._fs()
-        workspace_root = scope["workspaceRoot"]
-        root = await fs.resolve(workspace_root)
-        entry = await fs.lstat(path, {"cwd": workspace_root})
+        roots = _scope_roots(scope)
+        if not roots:
+            raise WorkspaceFileFault("gateway/bad-request", "workspace root is required", {})
+        workspace_root = roots[0]
+        entry = None
+        for candidate in roots:
+            hit = await fs.lstat(path, {"cwd": candidate})
+            if hit is not None:
+                workspace_root = candidate
+                entry = hit
+                break
         if entry is None:
             raise WorkspaceFileFault("workspace-file/not-found",
                                      f'no entry at "{path}"', {"path": path})
+        root = await fs.resolve(workspace_root)
         return fs, root, workspace_root, entry
+
+    async def _assert_within_roots_async(self, fs, scope: dict, target) -> str:
+        for candidate in _scope_roots(scope):
+            root = await fs.resolve(candidate)
+            if fs.contains(root, target):
+                return candidate
+        path = fs.process_path(target)
+        raise WorkspaceFileFault("workspace-file/outside-workspace",
+                                 f'"{path}" is outside the workspace', {"path": path})
 
     async def _locate_file_async(self, scope: dict, path: str):
         fs, _root, workspace_root, entry = await self._inspect_async(scope, path)
@@ -334,6 +379,43 @@ class WorkspaceFiles(Service):
                 if absolute.startswith("/")
                 else ntpath.join(ntpath.dirname(absolute), relative))
 
+    async def _search_async(self, scope: dict, request: dict) -> dict:
+        from .search import search_workspace_tree
+
+        query = (request.get("query") or "").strip()
+        if query == "":
+            raise WorkspaceFileFault("gateway/bad-request", "query must not be blank", {})
+        fs, root, workspace_root, entry = await self._inspect_async(scope, ".")
+        if entry.type not in ("directory", "symlink"):
+            raise WorkspaceFileFault("workspace-file/not-directory",
+                                     '"" is not a directory', {"path": ".", "kind": entry.type})
+        target = await fs.resolve(".", {"cwd": workspace_root})
+        info = await fs.stat(target)
+        if info is None:
+            raise WorkspaceFileFault("workspace-file/not-found",
+                                     f'no entry at "{workspace_root}"', {"path": workspace_root})
+        if info.type != "directory":
+            raise WorkspaceFileFault("workspace-file/not-directory",
+                                     f'"{workspace_root}" is a {info.type}',
+                                     {"path": workspace_root, "kind": info.type})
+        excluded = request.get("excludedPaths")
+        if excluded is None:
+            excluded = []
+        if not isinstance(excluded, list):
+            raise WorkspaceFileFault("gateway/bad-request",
+                                     "excludedPaths must be an array", {})
+        limits = self.config["search"]
+        return await search_workspace_tree(
+            fs,
+            root_target=root,
+            root_path=fs.process_path(root),
+            query=query,
+            excluded_paths=excluded,
+            include_hidden=request.get("includeHidden") is True,
+            max_results=limits["maxResults"],
+            max_entries=limits["maxEntries"],
+        )
+
     async def _list_async(self, scope: dict, path: str) -> dict:
         """列出一个工作区目录的直接子项（上游 index.ts:302-328 list）。
 
@@ -348,9 +430,7 @@ class WorkspaceFiles(Service):
                                      f'"{path}" is a {entry.type}',
                                      {"path": path, "kind": entry.type})
         target = await fs.resolve(path, {"cwd": workspace_root})
-        if not fs.contains(root, target):
-            raise WorkspaceFileFault("workspace-file/outside-workspace",
-                                     f'"{path}" is outside the workspace', {"path": path})
+        await self._assert_within_roots_async(fs, scope, target)
         if entry.type == "symlink":
             info = await fs.stat(target)
             if info is None or info.type != "directory":

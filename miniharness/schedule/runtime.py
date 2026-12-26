@@ -21,6 +21,7 @@ from .domain import (
     resolve_recurring_occurrence,
 )
 from .delivery_history import append_delivery
+from .delivery_target import delivery_binding_session_id
 
 __all__ = ["MAX_TIMER_DELAY_MS", "ScheduleRuntime"]
 
@@ -38,18 +39,25 @@ class ScheduleRuntime:
     def __init__(self, ctx: Any, tasks: Callable[[], list],
                  transact: Callable[[Callable[[], Any]], Any],
                  commit: Callable[[dict], Any], retention: dict,
-                 resolve_session: Callable[[str], Any], logger: Any = None) -> None:
+                 resolve_session: Callable[[str], Any],
+                 resolve_delivery: Callable[[dict], Any] | None = None,
+                 logger: Any = None) -> None:
         self.ctx = ctx
         self._tasks = tasks
         self._transact = transact
         self._commit = commit
         self._retention = retention
         self._resolve_session = resolve_session
+        self._resolve_delivery = resolve_delivery
         self._logger = logger
         self._timer: asyncio.TimerHandle | None = None
         self._running: asyncio.Task | None = None
         self._stopping = False
         self._requested = False
+        self._executing: set[str] = set()
+
+    def delivery_floor_end(self, task: dict) -> int | None:
+        return None
 
     # ---------- 触发 / 拆解 ----------
 
@@ -134,9 +142,10 @@ class ScheduleRuntime:
             task_id = task["record"]["id"]
             if task_id in handled:
                 continue
+            binding = delivery_binding_session_id(task)
             if is_recurring_schedule_record(task["record"]):
                 group = [candidate for candidate in due
-                         if candidate["sessionId"] == task["sessionId"]
+                         if delivery_binding_session_id(candidate) == binding
                          and is_recurring_schedule_record(candidate["record"])]
             else:
                 group = [task]
@@ -145,7 +154,11 @@ class ScheduleRuntime:
             admitted = group
             committed: set = set()
             try:
-                agent = await self._resolve_session(task["sessionId"])
+                if self._resolve_delivery is not None:
+                    agent, target_session_id, task = await self._resolve_delivery(task)
+                else:
+                    agent = await self._resolve_session(task["sessionId"])
+                    target_session_id = task["sessionId"]
                 if self._stopping:
                     return
                 now = now_ms()
@@ -178,6 +191,7 @@ class ScheduleRuntime:
                             "scheduledAt": task["record"]["scheduledAt"],
                             "deliveredAt": delivered_at,
                             "messageId": message["id"],
+                            "targetSessionId": target_session_id,
                         }, self._retention),
                     })
                     committed.add(task["record"]["id"])
@@ -192,6 +206,7 @@ class ScheduleRuntime:
                             "scheduledAt": occurrence["occurrenceAt"],
                             "deliveredAt": delivered_at,
                             "messageId": message["id"],
+                            "targetSessionId": delivery_binding_session_id(member),
                         }, self._retention),
                     })
                     committed.add(member["record"]["id"])
@@ -213,3 +228,77 @@ class ScheduleRuntime:
         ]
         if targets:
             self._arm(min(targets), now_ms())
+
+    async def run_now(self, task_id: str, signal: Any = None) -> dict | None:
+        """立即投递一次，不消耗定时 occurrence 的语义简化版（对齐 runtime.runNow 准入）。"""
+
+        async def work() -> dict | None:
+            tasks = self._tasks()
+            task = next((row for row in tasks if row["record"]["id"] == task_id), None)
+            if task is None:
+                return None
+            if task.get("status") != "active":
+                return {"task": task, "admitted": False}
+            if task_id in self._executing:
+                return {"task": task, "admitted": False}
+            if signal is not None and hasattr(signal, "is_set") and signal.is_set():
+                raise asyncio.CancelledError()
+            self._executing.add(task_id)
+            try:
+                if self._resolve_delivery is not None:
+                    agent, target_session_id, task = await self._resolve_delivery(task)
+                else:
+                    agent = await self._resolve_session(task["sessionId"])
+                    target_session_id = task["sessionId"]
+                now = now_ms()
+                occurrence_at = _format_epoch_ms(now)
+                if is_recurring_schedule_record(task["record"]):
+                    text = render_recurring_reminder_batch_framing([{
+                        "record": task["record"],
+                        "occurrenceAt": occurrence_at,
+                    }])
+                else:
+                    text = render_reminder_framing({
+                        **task["record"],
+                        "scheduledAt": occurrence_at,
+                    })
+                message = create_message("user", [text_block(text)], {"kind": "schedule"})
+                agent.followup(message)
+                flushed = await self._flush(agent)
+                if not flushed:
+                    raise RuntimeError("Session persistence did not acknowledge the reminder")
+                delivered_at = _format_epoch_ms(now_ms())
+                if not is_recurring_schedule_record(task["record"]):
+                    updated = {
+                        **task,
+                        "status": "inactive",
+                        **append_delivery(task, {
+                            "scheduledAt": occurrence_at,
+                            "deliveredAt": delivered_at,
+                            "messageId": message["id"],
+                            "targetSessionId": target_session_id,
+                        }, self._retention),
+                    }
+                else:
+                    occurrence = resolve_recurring_occurrence(task["record"], now)
+                    next_at = occurrence.get("nextScheduledAt")
+                    updated = {
+                        **task,
+                        "record": {
+                            **task["record"],
+                            "scheduledAt": next_at or occurrence["occurrenceAt"],
+                        },
+                        "status": "active" if next_at is not None else "inactive",
+                        **append_delivery(task, {
+                            "scheduledAt": occurrence["occurrenceAt"],
+                            "deliveredAt": delivered_at,
+                            "messageId": message["id"],
+                            "targetSessionId": target_session_id,
+                        }, self._retention),
+                    }
+                await self._commit(updated)
+                return {"task": updated, "admitted": True}
+            finally:
+                self._executing.discard(task_id)
+
+        return await self._transact(work)

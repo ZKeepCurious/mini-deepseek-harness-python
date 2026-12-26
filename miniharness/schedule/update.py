@@ -13,6 +13,7 @@ from .domain import (
     ScheduleLogError,
     canonicalize_cron_expression,
     canonicalize_time_zone,
+    create_after_schedule_record,
     create_at_schedule_record,
     create_cron_schedule_record,
     create_daily_schedule_record,
@@ -28,12 +29,127 @@ from .domain import (
     _epoch_from_canonical,
 )
 
-__all__ = ["retained_title", "resolve_schedule_update"]
+__all__ = [
+    "create_schedule_record",
+    "retained_title",
+    "resolve_schedule_update",
+    "update_schedule_record",
+    "validate_timing",
+]
 
 _TIMING_SELECTORS = {
-    "at": "at", "every": "every_seconds", "daily": "daily",
-    "weekly": "weekly", "cron": "cron",
+    "after": "after_seconds",
+    "at": "at",
+    "every": "every_seconds",
+    "daily": "daily",
+    "weekly": "weekly",
+    "cron": "cron",
 }
+
+
+def validate_timing(value: Any) -> dict:
+    """读取恰好一种 timing 选择器（对齐 update.ts validateTiming；无 rrule）。"""
+    if not isinstance(value, dict):
+        raise ScheduleInputError(
+            "invalid_rule",
+            "timing must contain exactly kind and its matching selector.")
+    kind = value.get("kind")
+    selector = _TIMING_SELECTORS.get(kind)
+    if selector is None:
+        raise ScheduleInputError(
+            "invalid_rule",
+            "timing must contain exactly kind and its matching selector.")
+    keys = set(value)
+    if keys != {"kind", selector}:
+        raise ScheduleInputError(
+            "invalid_rule",
+            "timing must contain exactly kind and its matching selector.")
+    return value
+
+
+def create_schedule_record(id_: str, title: str, prompt: str, timing: Any,
+                           now: int) -> dict:
+    """从 timing 构造记录（对齐 createScheduleRecord）。"""
+    value = validate_timing(timing)
+    prompt = _schedule_prompt(prompt)
+    title = schedule_title(title)
+    kind = value["kind"]
+    if kind == "after":
+        return create_after_schedule_record(
+            id_, prompt, value["after_seconds"], now, title)
+    if kind == "at":
+        return create_at_schedule_record(id_, prompt, value["at"], now, title)
+    if kind == "every":
+        return create_every_schedule_record(
+            id_, prompt, value["every_seconds"], now, title)
+    if kind == "daily":
+        return create_daily_schedule_record(id_, prompt, value["daily"], now, title)
+    if kind == "weekly":
+        return create_weekly_schedule_record(
+            id_, prompt, value["weekly"], now, title)
+    if kind == "cron":
+        return create_cron_schedule_record(id_, prompt, value["cron"], now, title)
+    raise ScheduleInputError("invalid_rule", "unsupported timing kind")
+
+
+def _timing_of(record: dict) -> dict:
+    kind = record["kind"]
+    if kind in ("after", "at"):
+        return {"kind": "at", "at": record["scheduledAt"]}
+    if kind == "every":
+        return {"kind": "every", "every_seconds": record["everySeconds"]}
+    if kind == "daily":
+        return {
+            "kind": "daily",
+            "daily": {"time": record["time"], "time_zone": record["timeZone"]},
+        }
+    if kind == "weekly":
+        return {
+            "kind": "weekly",
+            "weekly": {
+                "time": record["time"],
+                "time_zone": record["timeZone"],
+                "weekdays": list(record["weekdays"]),
+            },
+        }
+    if kind == "cron":
+        return {
+            "kind": "cron",
+            "cron": {
+                "expression": record["expression"],
+                "time_zone": record["timeZone"],
+            },
+        }
+    raise ScheduleInputError("invalid_rule", "unsupported record kind")
+
+
+def update_schedule_record(current: dict, patch: dict, now: int,
+                           resume: bool = False) -> dict:
+    """应用 patch（对齐 updateScheduleRecord；无 rrule）。"""
+    title = schedule_title(patch["title"] if patch.get("title") is not None
+                           else current["title"])
+    prompt = (current["prompt"] if patch.get("prompt") is None
+              else _schedule_prompt(patch["prompt"]))
+    timing = patch.get("timing")
+    if timing is None:
+        timing = _timing_of(current)
+        changed = False
+    else:
+        timing = validate_timing(timing)
+        changed = True
+    if changed or resume:
+        try:
+            return create_schedule_record(current["id"], title, prompt, timing, now)
+        except ScheduleInputError as error:
+            if resume and not changed and error.code == "not_future":
+                raise ScheduleInputError(
+                    "not_future",
+                    "This task has no future occurrence. Set a future schedule "
+                    "before resuming it.") from error
+            raise
+    if title == current["title"] and prompt == current["prompt"]:
+        return current
+    return {**current, "title": title, "prompt": prompt}
 
 
 def _validate_change(value: Any) -> dict:

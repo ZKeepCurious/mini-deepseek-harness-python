@@ -113,6 +113,19 @@ class WorkspaceControllerCase(unittest.TestCase):
         self.assertEqual(self.controller.unarchive_session({"sessionId": "s1"}),
                          {"archivedSessionIds": []})
 
+    def test_archive_all_sessions_in_workspace(self):
+        path = self._dir("proj")
+        created = self.controller.create({"path": path})
+        workspace_id = created["workspace"]["workspaceId"]
+        self._session("s1", path)
+        self._session("s2", path)
+        workspace = self.ctx.get("workspaces").get(workspace_id)
+        run_on_resident(workspace.attach_session("s1"))
+        run_on_resident(workspace.attach_session("s2"))
+        archived = self.controller.archive_all_sessions({"workspaceId": workspace_id})
+        self.assertEqual(set(archived["newlyArchivedSessionIds"]), {"s1", "s2"})
+        self.assertEqual(set(archived["archivedSessionIds"]), {"s1", "s2"})
+
     def test_initialize_default_creates_fixed_directory(self):
         # dsh-v0.2.0-rc.2：无入参，固定叶目录 default-workspace，标题即同名。
         created = self.controller.initialize_default()
@@ -181,6 +194,59 @@ class WorkspaceControllerCase(unittest.TestCase):
         self.assertEqual(self._code(
             lambda: self.controller.pin_session({"sessionId": "s2"})),
             "gateway/bad-request")
+
+    def test_baseline_includes_environments_and_update_environment(self):
+        path = self._dir("proj")
+        created = self.controller.create({"path": path})["workspace"]
+        baseline = self.controller.baseline()
+        self.assertEqual(len(baseline["items"]), 1)
+        self.assertGreaterEqual(len(baseline["environments"]), 1)
+        env_id = created["defaultEnvironmentId"]
+        self.assertIsNotNone(env_id)
+        other = self._dir("extra")
+        updated = self.controller.update_environment({
+            "environmentId": env_id,
+            "resources": [{"kind": "dir", "path": path}, {"kind": "dir", "path": other}],
+        })
+        self.assertEqual(len(updated["environment"]["resources"]), 2)
+
+    def test_project_folders_reorder_and_preserve_paths(self):
+        primary = self._dir("main")
+        extra_a = self._dir("side-a")
+        extra_b = self._dir("side-b")
+        created = self.controller.create({"path": primary})["workspace"]
+        env_id = created["defaultEnvironmentId"]
+        ordered = self.controller.update_environment({
+            "environmentId": env_id,
+            "resources": [
+                {"kind": "dir", "path": primary},
+                {"kind": "dir", "path": extra_a},
+                {"kind": "dir", "path": extra_b},
+            ],
+        })
+        def norm_paths(resources):
+            return [os.path.realpath(entry["path"]) for entry in resources]
+
+        self.assertEqual(
+            norm_paths(ordered["environment"]["resources"]),
+            [os.path.realpath(p) for p in (primary, extra_a, extra_b)],
+        )
+        reordered = self.controller.update_environment({
+            "environmentId": env_id,
+            "resources": [
+                {"kind": "dir", "path": extra_b},
+                {"kind": "dir", "path": primary},
+                {"kind": "dir", "path": extra_a},
+            ],
+        })
+        self.assertEqual(
+            norm_paths(reordered["environment"]["resources"]),
+            [os.path.realpath(p) for p in (extra_b, primary, extra_a)],
+        )
+        baseline = self.controller.baseline()
+        env = next(
+            item for item in baseline["environments"] if item["environmentId"] == env_id)
+        self.assertEqual(len(env["resources"]), 3)
 
     def test_follow_starts_with_baseline_then_ordered_increments(self):
         follow = self.controller.follow()

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import inspect
 import uuid
 from typing import Any
@@ -21,11 +22,25 @@ from . import domain as _domain
 from .delivery_history import append_delivery, delivery_history_page
 from .runtime import ScheduleRuntime
 from .storage import schedule_domain
+from .delivery_target import resolve_delivery_target
+from .storage import _binding_session_id
+from .target_rules import assert_target_writeable
+from .workspace_targets import adopt_workspace_targets
 from .types import (
     DEFAULT_DELIVERY_HISTORY_DAYS,
     DEFAULT_DELIVERY_HISTORY_RECORDS,
+    MIN_EVERY_INTERVAL_SECONDS,
 )
-from .update import resolve_schedule_update
+from .host_management import (
+    catalog_entry,
+    compare_entries,
+    new_task_row,
+    resolve_list_page,
+    resolve_target_request,
+    revised_task,
+)
+from .update import create_schedule_record, resolve_schedule_update
+from . import domain as schedule_domain_mod
 
 __all__ = ["ScheduleService", "install_schedule"]
 
@@ -47,6 +62,13 @@ class ScheduleService(Service):
             raise ValueError(
                 "schedule: deliveryHistoryRecords must be an integer from 1 through 10000")
         self.retention = {"days": days, "records": records}
+        interval = config.get("newSessionIntervalSeconds", 3600)
+        if (not isinstance(interval, int) or isinstance(interval, bool)
+                or interval < MIN_EVERY_INTERVAL_SECONDS or interval > 604_800):
+            raise ValueError(
+                "schedule: newSessionIntervalSeconds must be an integer from "
+                f"{MIN_EVERY_INTERVAL_SECONDS} through 604800")
+        self._new_session_interval_seconds = interval
         self._stopping = False
         self._disposed = False
         self._chain: asyncio.Future | None = None
@@ -82,11 +104,18 @@ class ScheduleService(Service):
                 raise RuntimeError(
                     f'schedule: stored task key "{key}" differs from record id '
                     f'"{task["record"]["id"]}"')
+        if await adopt_workspace_targets(self.ctx, domain, logger=self._logger):
+            self._emit_changed()
         self._domain = domain
         self._table = table
+        async def resolve_delivery(task: dict) -> tuple[Any, str, dict]:
+            return await resolve_delivery_target(
+                self.ctx, task, commit=self._commit_task, resolve_agent=self._resolve_agent)
+
         self._runtime = ScheduleRuntime(
             self.ctx, self._tasks_snapshot, self._serialize, self._commit_task,
-            self.retention, self._resolve_agent, logger=self._logger)
+            self.retention, self._resolve_agent, resolve_delivery=resolve_delivery,
+            logger=self._logger)
         self._runtime.request_drive()
 
     def _install_lifecycle(self) -> None:
@@ -190,10 +219,16 @@ class ScheduleService(Service):
             if refusal is not None:
                 raise _domain.ScheduleInputError("subagent_session", refusal["message"])
             self._assert_signal(signal)
-            await self._table.put(id_, {
+            row: dict = {
                 "sessionId": session_id, "record": record, "status": "active",
                 "deliveryHistory": {"records": [], "earlierRecordsUnavailable": False},
-            })
+            }
+            raw_target = request.get("target")
+            if raw_target is not None:
+                target = assert_target_writeable(self.ctx, id_, raw_target)
+                row["target"] = target
+                row["sessionId"] = _binding_session_id(id_, target, session_id)
+            await self._table.put(id_, row)
             self._emit_changed()
             if self._runtime is not None:
                 self._runtime.request_drive()
@@ -262,15 +297,176 @@ class ScheduleService(Service):
             result = resolve_schedule_update(
                 current["record"], request.get("expected"), request.get("change"),
                 _domain.now_ms(), request)
-            if "record" not in result or not result["updated"]:
+            if "code" in result:
                 return result
-            await self._table.put(request["id"], {**current, "record": result["record"]})
+            raw_target = request.get("target")
+            record_changed = bool(result.get("updated"))
+            if not record_changed and raw_target is None:
+                return result
+            updated = dict(current)
+            if record_changed:
+                updated["record"] = result["record"]
+            if raw_target is not None:
+                task_id = request["id"]
+                target = assert_target_writeable(self.ctx, task_id, raw_target)
+                updated["target"] = target
+                updated["sessionId"] = _binding_session_id(
+                    task_id, target, updated.get("sessionId"))
+            await self._table.put(request["id"], updated)
             self._emit_changed()
             if self._runtime is not None:
                 self._runtime.request_drive()
+            if raw_target is not None and not record_changed:
+                return {"id": request["id"], "updated": True, "record": updated["record"]}
             return result
 
         return await self._serialize(work)
+
+    # ---------- Host Remote 管理面（040 上游 schedule/*） ----------
+
+    def delivery_limits(self) -> dict:
+        return {"newSessionIntervalSeconds": self._new_session_interval_seconds}
+
+    async def host_list(self, request: dict) -> dict:
+        await self._ensure_domain()
+        limit, offset = resolve_list_page(request)
+        active_filter = request.get("active")
+        entries = [
+            catalog_entry(task, runtime=self._runtime)
+            for _key, task in self._table.entries()
+        ]
+        if active_filter is not None:
+            want = bool(active_filter)
+            entries = [
+                entry for entry in entries
+                if (entry["status"] == "active") == want
+            ]
+        entries.sort(key=functools.cmp_to_key(compare_entries))
+        total = len(entries)
+        page = entries[offset: offset + limit]
+        return {
+            "items": page,
+            "shown": len(page),
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    async def host_catalog(self) -> list:
+        """全表 catalog，无分页（对齐上游 `catalog()` / `entries()`）。"""
+        await self._ensure_domain()
+        entries = [
+            catalog_entry(task, runtime=self._runtime)
+            for _key, task in self._table.entries()
+        ]
+        entries.sort(key=functools.cmp_to_key(compare_entries))
+        return entries
+
+    async def host_view(self, request: dict) -> dict:
+        await self._ensure_domain()
+        task = self._table.get(request["id"])
+        if task is None:
+            return {"id": request["id"], "code": "schedule_not_found"}
+        return catalog_entry(task, runtime=self._runtime)
+
+    async def host_create(self, request: dict, signal: Any = None) -> dict:
+        await self._ensure_domain()
+        timing = request.get("timing")
+        if timing is None:
+            raise schedule_domain_mod.ScheduleInputError(
+                "invalid_rule", "timing is required")
+
+        async def work() -> dict:
+            self._assert_signal(signal)
+            now = schedule_domain_mod.now_ms()
+            id_ = f"schedule-{uuid.uuid4()}"
+            record = create_schedule_record(
+                id_, request["title"], request["prompt"], timing, now)
+            target = await resolve_target_request(
+                self.ctx, id_, request.get("target"))
+            row = new_task_row(record, target, now, None)
+            await self._table.put(id_, row)
+            self._emit_changed()
+            if self._runtime is not None:
+                self._runtime.request_drive()
+            return catalog_entry(row, runtime=self._runtime)
+
+        return await self._serialize(work)
+
+    async def host_edit(self, request: dict, signal: Any = None) -> dict:
+        await self._ensure_domain()
+
+        async def work() -> dict:
+            self._assert_signal(signal)
+            current = self._table.get(request["id"])
+            if current is None:
+                return {"id": request["id"], "code": "schedule_not_found"}
+            expected_at = request.get("expectedUpdatedAt")
+            if expected_at is not None and expected_at != current.get("updatedAt"):
+                return {"id": request["id"], "code": "schedule_conflict"}
+            if request.get("action") == "delete":
+                await self._table.delete(request["id"])
+                self._emit_changed()
+                if self._runtime is not None:
+                    self._runtime.request_drive()
+                return {"id": request["id"], "deleted": True}
+            patch = request.get("patch") or {}
+            if request.get("action") == "update" and len(patch) == 0:
+                raise schedule_domain_mod.ScheduleInputError(
+                    "invalid_rule", "An update patch requires at least one field.")
+            target = None
+            if patch.get("target") is not None:
+                target = await resolve_target_request(
+                    self.ctx, request["id"], patch["target"])
+            now = schedule_domain_mod.now_ms()
+            row = revised_task(current, patch, target, None, now)
+            await self._table.put(request["id"], row)
+            self._emit_changed()
+            if self._runtime is not None:
+                self._runtime.request_drive()
+            return catalog_entry(row, runtime=self._runtime)
+
+        return await self._serialize(work)
+
+    async def delete_inactive(self) -> dict:
+        await self._ensure_domain()
+
+        async def work() -> dict:
+            ended = [
+                key for key, task in self._table.entries()
+                if task.get("status") in ("ended", "inactive")
+            ]
+            deleted = 0
+            for key in ended:
+                await self._table.delete(key)
+                deleted += 1
+            if deleted:
+                self._emit_changed()
+                if self._runtime is not None:
+                    self._runtime.request_drive()
+            return {"deleted": deleted}
+
+        return await self._serialize(work)
+
+    async def host_history(self, request: dict) -> dict:
+        await self._ensure_domain()
+        task = self._table.get(request["id"])
+        if task is None:
+            return {"id": request["id"], "code": "schedule_not_found"}
+        return delivery_history_page(task, request, self.retention)
+
+    async def run(self, request: dict, signal: Any = None) -> dict:
+        await self._ensure_domain()
+        if self._runtime is None:
+            raise RuntimeError("schedule: the delivery runtime is unavailable")
+        self._assert_signal(signal)
+        # run_now 已走同一条 `_serialize` 链；外层再包会死锁。
+        outcome = await self._runtime.run_now(request["id"], signal)
+        if outcome is None:
+            return {"id": request["id"], "code": "schedule_not_found"}
+        if not outcome.get("admitted"):
+            return {"id": request["id"], "code": "schedule_execution_pending"}
+        return catalog_entry(outcome["task"], runtime=self._runtime)
 
     # ---------- 归档准入 / 内部 ----------
 
