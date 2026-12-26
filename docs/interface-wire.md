@@ -152,7 +152,7 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
 | `session/attachment` | 附件受理（media + variantId） | session/not-found / session/attachment-invalid / gateway/internal |
 | `session/updateQueue` | 队列编辑（edit/remove/steer 三类） | gateway/bad-request / session/attachment-invalid / session/queue-item-not-found / session/steer-unavailable |
 | `session/cancel` | 取消当前回合 | session/not-found / session/agent-busy |
-| `session/page` | 分页历史（throughSeq/beforeSeq/maxMessages） | gateway/bad-request / session/not-found / gateway/internal |
+| `session/events` | 分页历史（`address` + throughSeq/beforeSeq/maxMessages/turnWindow） | gateway/bad-request / session/not-found / subagent/not-found |
 | `session/projections` | 一次非激活的会话投影读，返 `SessionProjectionsValue` 判别联合（活会话 `{kind:'sequenced', asOfSeq, values}`；会话不存在 → null） | gateway/bad-request / session/projections-unavailable |
 | `session/workspacePathApplications` | 路径的桌面打开候选（无原生打开器 → 空数组） | gateway/bad-request（`path` 缺失） |
 
@@ -322,8 +322,8 @@ client `connection/src/client/rpc.ts` 按 `/` 切两段）；`web/args.canonical
  `agent/error → api-session/error`、user `user/message → api-session/activity`。
 - 前端：`webui/src/wire/session-roster.ts` + `useBackend` 消费 `api-session/added|removed|status`
  增量维护会话列表；`SubagentPanel` 按 `parentSessionId` 列子会话并跳转。
-- 历史分页：`session/page`（`throughSeq` + `beforeSeq`）+ follow 快照 `hasMore` →
- Chat/Trajectory「加载更早消息」（`unwrapPageRecords`）。
+- 历史分页：`session/events`（`address` + `throughSeq`/`beforeSeq`/`maxMessages`）+
+ follow 快照 `hasMore` → Chat/Trajectory「加载更早消息」。
 - 无重命名转发（`API_REMOTE_FORWARDED_EVENTS`，dsh-v0.2.0-rc.2）：`settings/document-updated`
  （`[ns, revision]`）、`deepseek-account/session-expired`、`deepseek-account/model-sign-in-required`、
  `credentials/record-updated`/`credentials/reference-updated`（`[subject]`）、`schedule/changed`、
@@ -524,19 +524,21 @@ unary `POST /api/account/<method>`；除 `getState`/`hasRunningAccountTasks`/`ca
 `schedule` namespace（上游 `packages/schedule/schedule`，dsh-v0.2.0-rc.2）。unary
 `POST /api/schedule/<method>`；读取与删除都不激活会话：
 
-- `schedule/list`（`{args:{sessionId}}`）→ 该会话的 active 记录数组。
+- `schedule/list`（`{args:{active?, limit?, offset?}}`）→ `{items, limit, offset}`，Host
+ 全表分页；`items` 为 catalog 形状（含 `involvedSessionIds`/`updatedAt`）。
 - `schedule/catalog`（`{args:{}}`）→ 全部 active/inactive 记录（带 `sessionId`/`status`，
  按 `scheduledAt` 升序、`id` 字典序），可含 `lastDelivery`。
-- `schedule/history`（`{args:{sessionId, id, limit(1..100), before?}}`）→ 分页交付记录，
+- `schedule/create` / `schedule/view` / `schedule/edit` / `schedule/run` /
+ `schedule/deleteInactive` / `schedule/deliveryLimits`：对齐上游 Host `schedule/*` Remote
+ （`title`+`prompt`+`timing`+`target`；`edit` 的 `action` 为 `update`|`delete`，可带
+ `expectedUpdatedAt` 与 `patch`）。
+- `schedule/history`（`{args:{id, limit(1..100), before?}}`）→ 分页交付记录，
  或 `{id, code:'schedule_not_found'}`。
-- `schedule/delete`（`{args:{sessionId, id}}`）→ `{id, deleted}` 或
- `{id, deleted:false, code:'schedule_not_found'}`。
-- `schedule/update`（`{args:{sessionId, id, expected, change?, title?, prompt?}}`，compare-and-update）
- → 提交的记录、无操作/查找失败结果，或 `ScheduleToolError`。
 - `schedule/changed` 经 `$events` 转发（无 args；任务集变更时客户端重取目录）。
 - 命名空间未挂 → `gateway/invocation-unavailable`。
-- 前端：`webui/src/wire/schedule.ts` + `useSchedules` + 右侧栏 `SchedulePanel`（按会话
- `schedule/list`、删除走 `schedule/delete`、监听 `schedule/changed`）。
+- 前端：`webui/src/wire/schedule.ts` + `useSchedules` + 右侧栏 `SchedulePanel`（Host
+ `schedule/list` 客户端按 `sessionId`/`involvedSessionIds` 过滤；删改走 `schedule/edit`、
+ 监听 `schedule/changed`）。
 
 ### 4.10 `userQuestions`（timed 提问 Remote 面）
 
