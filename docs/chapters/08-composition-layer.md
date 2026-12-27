@@ -260,4 +260,15 @@ loop = AgentLoop(session, adapter, view, ctx,
 
 打开 `vendor/loader` 与 `packages/boot/plugin-manager`：对照 EntryTree、Include 回写与 preset roster。mini 见 `loader/`、`preset/` 与 `tests/test_composition.py`。
 
+### 8.6.1 mini：`PluginManager` 与 path 规格（Python 载体）
+
+上游经 pnpm 把包装进 profile 的 `node_modules` 并写补丁；mini 无 Node 安装面，**运行时**接受：
+
+- `path:<绝对目录>` —— `plugin.yaml` 声明 `id` / `module` / `version`，目录复制到 `{profile}/installed-plugins/<id>/`，`sys.path` 注入后由 Loader 对账装载；
+- `python:<import.path>` —— 启用当前环境中已安装的模块（若已在 profile 则拒绝重复装）。
+
+实现：`boot/plugin_install.py`（预检）、`boot/plugin_manager.py`（`inspect` / `installBundle` / 启停 / `listBundles`），Web 暴露 `pluginManager/*` Remote（[interface-wire.md §4.15](../interface-wire.md)）。教程与随附包：[Path 插件示例](../guides/plugin-examples.md)；走查 [T6 path 安装](../guides/traces/web-plugin-path-install.md)。
+
+与第 11 章区分：**path 安装写 profile 补丁并落盘**；`extensions/dynamic.py` 只在进程内存 define/run，重启消失。
+
 > 下一章：Agent 干预面——宿主怎么唤醒、转向、取消一个运行中的 agent（steer/inject/cancel/whenIdle）。

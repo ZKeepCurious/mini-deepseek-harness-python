@@ -219,7 +219,7 @@ flowchart LR
   C02 --> C15["15 schema 实现"]
 ```
 
-**Capstone（五章后任选）**：`python -m miniharness.demo` · `examples/chat_demo.py` · `examples/plan_goal_demo.py --approve` · `python -m miniharness.cli --profile web`（需 `[web]` extra）· 构建 `webui/` 见仓库根 `webui/README.md`。
+**Capstone（五章后任选）**：`python -m miniharness.demo` · `examples/chat_demo.py` · `examples/plan_goal_demo.py --approve` · `python -m miniharness.cli --profile web`（需 `[web]` extra）· `tests/test_plugin_examples.py`（path 插件）· [guides/plugin-examples.md](guides/plugin-examples.md) · 构建 `webui/` 见仓库根 `webui/README.md`。
 
 **怎么读 Fig S6**
 
@@ -260,6 +260,7 @@ flowchart LR
 | 持久化与恢复 | [traces/persistence-kill-resume.md](guides/traces/persistence-kill-resume.md) |
 | Web unary | [traces/web-unary-session.md](guides/traces/web-unary-session.md) |
 | Web 审批流 | [traces/web-follow-approval.md](guides/traces/web-follow-approval.md) |
+| path 插件安装（Web profile） | [traces/web-plugin-path-install.md](guides/traces/web-plugin-path-install.md) · [plugin-examples](guides/plugin-examples.md) |
 | SDK stdio | [traces/sdk-stdio.md](guides/traces/sdk-stdio.md) |
 | wire 阅读顺序 | [guides/wire-tour.md](guides/wire-tour.md) |
 

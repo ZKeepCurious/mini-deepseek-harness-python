@@ -8,6 +8,8 @@
 
 本章对应 [system-map Fig S1](../system-map.md#fig-s1) 的 **11 dynamic plugins**（体裁：**边界**）。进程内存生命周期，不写启动配置。
 
+**与 profile 安装分开**：把插件装进 `$DSH_HOME/profiles/...` 并写 `cordis.patch.yml` 走 `PluginManager` + `path:` / `python:`（第 08 章 §8.6.1、[Path 插件示例](../guides/plugin-examples.md)）。本章只讲进程内 `define` / `run`，二者可同在 web 进程，但持久化边界不同。
+
 ## 11.1 上游的边界设计
 
 自我修改在上游不是“agent 任意改配置”。`cordis-host-runner` 的说明文档写明（`cordis-host-runner/README.md`：`process-local dynamic definitions`、`Definitions disappear on restart`；`:58`：`session-scoped and process-local`）：动态定义按会话隔离、只存在进程内存里，重启即清空；历史日志保留工具参数与回执，但不恢复注册表。

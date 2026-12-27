@@ -306,6 +306,17 @@ python -m unittest tests.test_persistence_boot -v
 - **组合装载**：本章 `boot()` 是静态数组形态（`json.load` + 逐条 `root.plugin()` + `_drain`）；仓库是 Loader 活树 + 根 Include 条目（`miniharness/loader/`），经 `mount_root_include` 装载，补丁展开由 `loader.patch.apply_entry_patches` 承担，启动三态审计。完整语义见第 08 章 §8.3.1 与 `docs/architecture.md` §2 的 `loader/` 行。
 - **崩溃演示**：`python -m miniharness.demo` 以“手动构造未闭合回合”（只写 `turn/start` 不写 `turn/end`）模拟崩溃尾部，不是真实 kill 进程。
 
+### 5.10 两种插件入口：静态组合与 path 安装
+
+仓库里并存两条**可并存**的路径，不要与第 11 章进程内 `dynamic.py` 混淆：
+
+| 路径 | 典型入口 | 持久化 |
+|---|---|---|
+| **静态组合** | `cordis.yml` / `web_profile.yml` 里的 `plugins:` 行；教学用 `miniharness/example_plugins.py` | 写在 profile include 或用户补丁 |
+| **运行时 path bundle** | `PluginManager` + 规格 `path:<绝对目录>`（目录内 `plugin.yaml` + Python `apply`） | 复制到 `profiles/<name>/installed-plugins/`，`cordis.patch.yml` 追加 `insert` 行 |
+
+随附示例与操作说明：[Path 插件示例](../guides/plugin-examples.md)（`examples/plugins/hello-bundle/`、`echo-tool-bundle/`）；回归 `tests/test_plugin_examples.py`。npm/git/tarball 规格在 mini 上预检拒绝，见 `boot/plugin_install.py`。
+
 打开 `packages/session/session-persistence-jsonl` 与 `packages/boot` 启动组合：对照 JSONL 目录布局、generation 迁移链与 `boot()` 激活顺序。mini 走查：[T2 持久化](../guides/traces/persistence-kill-resume.md)；测试 `tests/test_persistence_boot.py`。
 
 ## 5.9 收尾

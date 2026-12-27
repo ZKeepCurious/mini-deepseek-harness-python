@@ -126,6 +126,9 @@ export function apply(ctx: Context) {
 
 把插件安装进 profile 用 `dsh plugin --profile <name> add <spec>`（转发给 pnpm，profile 缺失时先初始化；相对路径 spec 锚定到调用目录，因此从插件 checkout 里执行 `add .` 装的就是该 checkout）。若是带 `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` 声明的组合包，安装后会自动加入 `dsh.profile.bundles` 层栈。
 
+!!! note “mini 对照（Python 载体）”
+    无 pnpm 转发。Web profile 上经 Remote：`pluginManager/inspect` → `pluginManager/installBundle`，规格为 `path:<绝对目录>`（目录内 `plugin.yaml`）或 `python:<module>`。成功后在 `{profile}/installed-plugins/` 落盘并在 `cordis.patch.yml` 写 `insert` 行。教程与示例包见 [guides/plugin-examples.md](../guides/plugin-examples.md)；`npm:` / `git:` / tarball 返回 `not-a-bundle`。进程内 define/run 另见 `extensions/dynamic.py`（手册 11），不写补丁。
+
 !!! success “验收”
  `pnpm dsh --profile <name> --dump-config` 能看到该行（注释标注来源文件与 overlay）；跑一次任务观察工具被调用；对行为变化按 `docs/testing.md` 补测试。
 

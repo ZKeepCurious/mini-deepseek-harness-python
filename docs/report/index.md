@@ -1,6 +1,6 @@
 # DeepSeek Harness 解读报告
 
-<p class="lead">六个主题子页解读上游 dsh：全景、内核、流程、产品面、复现路线与附录。mini 功能模块与章节验收见 <a href="../system-map.md">system-map.md</a>；落地走查见 <a href="../guides/traces/headless-one-task.md">guides/traces</a>。下文 Mermaid 与<b>四维对照表</b>（上游包 ↔ mini 模块 ↔ 手册章节 ↔ 报告页面）便于跳转——<b>手册章号行级单源</b>见 <a href="../architecture.md#sec-2">architecture §2</a>。</p>
+<p class="lead">六个主题子页解读上游 dsh：全景、内核、流程、产品面、复现路线与附录。mini 功能模块与章节验收见 <a href="../system-map.md">system-map.md</a>；落地走查见 <a href="../system-map.md#落地走查">system-map 走查表</a>（含 <a href="../guides/traces/web-plugin-path-install.md">T6 path 插件</a>）；path 包教程见 <a href="../guides/plugin-examples.md">plugin-examples</a>。下文 Mermaid 与<b>四维对照表</b>（上游包 ↔ mini 模块 ↔ 手册章节 ↔ 报告页面）便于跳转——<b>手册章号行级单源</b>见 <a href="../architecture.md#sec-2">architecture §2</a>。</p>
 
 <div class="pill-row">
   <span class="tag t-blue">everything is a plugin</span>

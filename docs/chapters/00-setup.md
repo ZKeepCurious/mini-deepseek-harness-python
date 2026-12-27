@@ -35,8 +35,11 @@ mini-deepseek-harness-python/        ← 仓库根
 │   ├── seams/                   ← 第 6 章：进阶扩展口
 │   ├── cli/ protocol/ preset/ extensions/ interaction/ client/
 │   ├── goal/ plan/ jobs/ skills/ commands/ attachment/ web/
-│   ├── example_plugins.py       ← 第 5 章 boot 演示插件
+│   ├── example_plugins.py       ← 第 5 章 boot 演示插件（静态组合）
 │   └── demo.py                  ← 端到端演示（无 key 可跑）
+├── examples/
+│   ├── chat_demo.py plan_goal_demo.py …
+│   └── plugins/                 ← path bundle 教程包（hello-bundle、echo-tool-bundle）
 ├── tests/                       ← 每章验收测试（unittest）
 │   ├── test_session.py
 │   ├── test_bus.py

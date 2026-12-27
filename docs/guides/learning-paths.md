@@ -18,6 +18,7 @@
 | headless 闭环 + 持久化 | 00 → 01 → 04 → 05 → [07 §7.2](../chapters/07-headless.md#sec-7-2) | [trace T1](traces/headless-one-task.md) | `python -m miniharness.cli --profile headless "task"` |
 | 浏览器 / wire 集成 | [07 §7.5](../chapters/07-web-transport.md#sec-7-5)、[wire-tour.md](wire-tour.md)、[interface-wire.md](../interface-wire.md) | T3、T4 | `--profile web` + 仓库根 `webui/README.md` |
 | 工具 / 策略插件 | 02 → 03 → 06 | `tests/test_seams.py` | pre-execute waterfall 练习（章 02） |
+| path 插件安装（Web profile） | 05 §5.10 → 08 §8.6.1 · [plugin-examples](plugin-examples.md) | [T6 走查](traces/web-plugin-path-install.md) · `tests/test_plugin_examples.py` | `installBundle` 后 `listPlugins` 可见 hello-bundle |
 | loader / preset / 组合 | 05 → 08 | report 04 议题 1 | `--dump-config` |
 | 上游对照 | report 01～03 + 对应章“回到 dsh” | 上游 `deepseek-harness/packages/` | 可选：官方 Python SDK（report 06） |
 | Cordis / scope / 配置引擎 | 02 → 13 → 14 → 15 | architecture §2 | 各章单测 |
@@ -37,6 +38,7 @@ python -m miniharness.demo
 python examples/chat_demo.py
 python examples/plan_goal_demo.py --approve
 python -m miniharness.cli --profile web   # 需 pip install ".[web]"
+python -m unittest tests.test_plugin_examples -v   # path 插件示例（无需 API key）
 ```
 
 Web UI 开发：`cd webui && pnpm install && pnpm test && pnpm build`（见仓库根 `webui/README.md`）。

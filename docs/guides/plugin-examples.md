@@ -77,4 +77,4 @@ Web UI：**设置 → 插件** 面板同样调用上述 Remote；可用「从路
 
 mini **拒绝** npm / git / tarball 规格（返回 `not-a-bundle`）。Python 模块也可用 `python:miniharness.example_plugins` 启用已安装发行版内的模块，但教程示例以 **path 复制包** 为主。
 
-自动化回归：`tests/test_plugin_examples.py`。
+自动化回归：`tests/test_plugin_examples.py`。逐步走查见 [T6 path 插件安装](traces/web-plugin-path-install.md)。

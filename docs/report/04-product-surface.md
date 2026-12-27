@@ -105,11 +105,21 @@ mini 用同一套“组合 boot → surface 分裂”：`cli/` 承载 headless �
 | 组合 / Loader | `boot/`、`loader/` | 手册 08、报告 [03 §5.5](03-flows.md) |
 | 插件 Remote | `web/api.py`、`boot/plugin_*` | interface-wire §4.15 |
 
+#### 插件装载三轨（mini，勿与上游 pnpm 单一路径混读）
+
+| 轨 | 机制 | 写盘 | 读者入口 |
+|---|---|---|---|
+| **组合启动** | `web_profile.yml` / 用户 `cordis.yml` 的 `plugins:` 行，Loader 活树 | include + 用户 `cordis.patch.yml` | 手册 08、`--dump-config` |
+| **path / python 安装** | `ctx.pluginManager`：`inspect` / `installBundle`；`path:` 复制 `installed-plugins/` + `insert` 补丁 | profile `cordis.patch.yml` | [plugin-examples.md](../guides/plugin-examples.md)、T6 走查 |
+| **进程内动态** | `extensions/dynamic.py`（define/run/stop） | **不写** profile | 手册 11 |
+
+npm/git/tarball 在 mini 预检为 `not-a-bundle`；插件市场索引支持发现，真 npm 安装见过程物 §3.97 触发项。
+
 浏览器端：`webui/` 只依赖 wire；`web/static/` 为旧 SSE 教学参照。`cli/session_cmds.py` 为教学扩展（上游会话列表在 web 面）。并行工具、重试、YAML 组合、CI 等与入口正交，不在此重复，见 architecture 映射表与手册 04/05/12。
 
 ### Mini trace（议题 2）
 
-[T1 headless](../guides/traces/headless-one-task.md) · [T3 web unary](../guides/traces/web-unary-session.md) · [T4 审批](../guides/traces/web-follow-approval.md) · `tests/test_web_server.py` · `session/create` 等在 `WebApi.ROUTES`（101 条）。
+[T1 headless](../guides/traces/headless-one-task.md) · [T3 web unary](../guides/traces/web-unary-session.md) · [T4 审批](../guides/traces/web-follow-approval.md) · [T6 path 插件](../guides/traces/web-plugin-path-install.md) · `tests/test_web_server.py` · `session/create` 等在 `WebApi.ROUTES`（101 条）。
 
 ## 议题 3：Trajectory 轨迹台账
 
