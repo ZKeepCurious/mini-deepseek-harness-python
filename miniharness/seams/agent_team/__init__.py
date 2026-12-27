@@ -110,7 +110,7 @@ def install_agent_team(
             return
         membership = service.try_membership(agent)
         if membership is not None:
-            activity.wake(membership.id)
+            service.activity.wake(membership.id)
 
     def on_agent_created(payload):
         agent = payload.get("agent")

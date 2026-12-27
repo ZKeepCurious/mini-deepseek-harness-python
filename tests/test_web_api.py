@@ -42,7 +42,8 @@ def _zero_projection() -> dict:
     """空/零统计投影的期望视图（projection_values 对无贡献事件会话的产出）。
 
     注册表快照含全部 wire 单元：sessionStats/tokenUsage（telemetry）+ inbox
-    （AgentLoop 注册，空双队列）——上游 snapshot.values 同样含全部注册单元。
+    （AgentLoop 注册，空双队列）+ agentTeam（批 A 投影）——上游 snapshot.values
+    同样含全部注册单元。
     """
     return {
         "sessionStats": {
@@ -54,6 +55,7 @@ def _zero_projection() -> dict:
             "cacheReadTokens": 0, "cacheWriteTokens": 0,
         },
         "inbox": {"next-turn": [], "next-step": []},
+        "agentTeam": {"enabled": False, "tasks": []},
         "workingDirectory": CWD,
     }
 
