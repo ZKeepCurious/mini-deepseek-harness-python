@@ -13,7 +13,7 @@ web 半（传输层 + 浏览器前端）的 wire 面与上游一致：两信封 
 
 ## 规划
 
-Path 插件示例（仓库 `examples/plugins/` + [guides/plugin-examples.md](docs/guides/plugin-examples.md)）已提供教程包与 `bundle_echo` 工具演示。Web 产品面已补根会话 **Team 任务板**（`agentTeam` 投影 + `agentTeams/setEnabled` + `webui` `TeamPanel`，只读列表 + mode 开关）。规划下一批：**workflow T7 走查**（批 B），其后为遥测出站（K3）与 team 工具面在默认 web 组合的扩展。
+Path 插件示例（仓库 `examples/plugins/` + [guides/plugin-examples.md](docs/guides/plugin-examples.md)）已提供教程包与 `bundle_echo` 工具演示。Web 产品面已补根会话 **Team 任务板**（`agentTeam` 投影 + `agentTeams/setEnabled` + `webui` `TeamPanel`，只读列表 + mode 开关）。**Workflow 教程**（`examples/workflow/scripts/` + [guides/workflow-examples.md](docs/guides/workflow-examples.md) + **T7** 走查）已提供显式装配下的前台 run 验收。下一候选：**遥测出站（K3）**；默认 web 组合挂载 workflow 工具、team 九工具等仍按产品策略单独立项。
 
 Super-agent 设计参照（论文 + prototype 译文与候选原则）见 [docs/design/super-agent/](docs/design/super-agent/index.md)（[设计抽象](docs/design/super-agent/design-abstract.md) + [源码走读 source_implement](docs/design/super-agent/source_implement/index.md)）；旁路编排对照包见 [superagent/README.md](superagent/README.md)（非 A 线 wire）。**采纳状态仅看** [adopted.md](docs/design/super-agent/adopted.md)，未登记者不构成 `miniharness` 开发义务。
 

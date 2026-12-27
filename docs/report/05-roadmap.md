@@ -30,7 +30,7 @@
 | **Mini P2** | 工具 + 回合 | 章节 03～04 · [report/03 §5.1](03-flows.md#flows-51) | 跑 `tests/test_loop.py`；可选 `examples/real_api_demo.py` | 能口述 turn/step 与 reject 留痕 |
 | **Mini P3** | 持久化 + 启动 | 章节 05 · [T2 走查](../guides/traces/persistence-kill-resume.md) | `tests/test_persistence_boot.py` | kill 后会话可 repair / 继续 |
 | **Mini P4** | 产品表面 | 章节 07 · [wire-tour](../guides/wire-tour.md) | `tests/test_web_server.py` 子集；`--profile web` | unary + mux 三泳道能对应模块 |
-| **Mini P5** | 扩展与组合 | 06 / 08 / 09 按需 · [learning-paths 目标表](../guides/learning-paths.md) · [plugin-examples](../guides/plugin-examples.md) | Capstone 一项 + 对应单测（含可选 `tests/test_plugin_examples.py`） | 换 Provider、preset 或 path 插件装载可观测 |
+| **Mini P5** | 扩展与组合 | 06 / 08 / 09 按需 · [learning-paths](../guides/learning-paths.md) · [plugin-examples](../guides/plugin-examples.md) · [workflow-examples](../guides/workflow-examples.md) | Capstone + `test_plugin_examples` / `test_workflow_examples` 等 | path 插件或显式装配 workflow 可观测 |
 
 ## 7. 用 Python 深刻掌握与复现技术核心
 

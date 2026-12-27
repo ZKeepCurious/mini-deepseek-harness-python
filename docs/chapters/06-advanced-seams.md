@@ -11,7 +11,7 @@
 
 | 域 | mini 路径 | 主测试 / 入口 |
 |---|---|---|
-| PTC / workflow | `ptc_runtime/`、`workflow/`、`tool_workflow/` | architecture §2；demo 装配 |
+| PTC / workflow | `ptc_runtime/`、`workflow/`、`tool_workflow/` | [workflow-examples](../guides/workflow-examples.md) · [T7](../guides/traces/workflow-foreground-run.md) · `tests/test_workflow_examples.py` |
 | 沙箱 / shell / 凭据 / 子 agent | `seams/`、`shell/` | `tests/test_seams.py` · §6.9 |
 | 存储中心 | `storage/` | 映射表 `storage/` 行 |
 | jobs / plan / goal | `jobs/`、`plan/`、`goal/` | report/04 议题 8～9 |

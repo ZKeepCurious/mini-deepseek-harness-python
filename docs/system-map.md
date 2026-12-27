@@ -261,6 +261,7 @@ flowchart LR
 | Web unary | [traces/web-unary-session.md](guides/traces/web-unary-session.md) |
 | Web 审批流 | [traces/web-follow-approval.md](guides/traces/web-follow-approval.md) |
 | path 插件安装（Web profile） | [traces/web-plugin-path-install.md](guides/traces/web-plugin-path-install.md) · [plugin-examples](guides/plugin-examples.md) |
+| workflow 前台 run（显式装配） | [traces/workflow-foreground-run.md](guides/traces/workflow-foreground-run.md) · [workflow-examples](guides/workflow-examples.md) |
 | SDK stdio | [traces/sdk-stdio.md](guides/traces/sdk-stdio.md) |
 | wire 阅读顺序 | [guides/wire-tour.md](guides/wire-tour.md) |
 
