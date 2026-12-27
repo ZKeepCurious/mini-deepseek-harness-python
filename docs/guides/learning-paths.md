@@ -20,6 +20,7 @@
 | 工具 / 策略插件 | 02 → 03 → 06 | `tests/test_seams.py` | pre-execute waterfall 练习（章 02） |
 | path 插件安装（Web profile） | 05 §5.10 → 08 §8.6.1 · [plugin-examples](plugin-examples.md) | [T6 走查](traces/web-plugin-path-install.md) · `tests/test_plugin_examples.py` | `installBundle` 后 `listPlugins` 可见 hello-bundle |
 | workflow 前台 run（显式装配） | 06 · [workflow-examples](workflow-examples.md) | [T7 走查](traces/workflow-foreground-run.md) · `tests/test_workflow_examples.py` | `tool-workflow/run-start` → `run-end` |
+| OTLP 遥测出站（opt-in） | [telemetry-egress](telemetry-egress.md) · architecture §2 telemetry | [T8 走查](traces/telemetry-otlp-egress.md) · `tests/test_telemetry_egress_examples.py` | 本地 `/v1/logs` 收到 `session-log` / 产品事件 |
 | loader / preset / 组合 | 05 → 08 | report 04 议题 1 | `--dump-config` |
 | 上游对照 | report 01～03 + 对应章“回到 dsh” | 上游 `deepseek-harness/packages/` | 可选：官方 Python SDK（report 06） |
 | Cordis / scope / 配置引擎 | 02 → 13 → 14 → 15 | architecture §2 | 各章单测 |

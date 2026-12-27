@@ -67,5 +67,6 @@ miniharness --profile web \
 
 ## 相关文档
 
+- OTLP 遥测出站（与宿主 TLS 独立）：[telemetry-egress.md](telemetry-egress.md)
 - Wire 与 Remote 方法：[interface-wire.md](../interface-wire.md)
 - `webui/` 构建与静态承载：仓库根 [README.zh.md](https://github.com/ZKeepCurious/mini-deepseek-harness-python/blob/main/README.zh.md)（「Web UI」节）与教程 [07-web-surface.md](../chapters/07-web-surface.md)

@@ -271,4 +271,6 @@ loop = AgentLoop(session, adapter, view, ctx,
 
 与第 11 章区分：**path 安装写 profile 补丁并落盘**；`extensions/dynamic.py` 只在进程内存 define/run，重启消失。
 
+**遥测出站（opt-in）**：默认 web 组合不挂 `ctx.otel` 出站插件；会话 `sessionStats`/`tokenUsage` 投影留在读面。若要将反馈授权会话片段或产品分析事件发到自有 OTLP 采集端，须在组合中显式装配，见 [telemetry-egress](../guides/telemetry-egress.md) 与 [T8 走查](../guides/traces/telemetry-otlp-egress.md)。
+
 > 下一章：Agent 干预面——宿主怎么唤醒、转向、取消一个运行中的 agent（steer/inject/cancel/whenIdle）。

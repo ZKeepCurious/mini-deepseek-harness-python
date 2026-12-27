@@ -78,6 +78,7 @@ nav:
       - Web 自托管部署: guides/web-deployment.md
       - Path 插件示例: guides/plugin-examples.md
       - Workflow 教程脚本: guides/workflow-examples.md
+      - OTLP 遥测出站: guides/telemetry-egress.md
       - 走查 T1 headless: guides/traces/headless-one-task.md
       - 走查 T2 持久化: guides/traces/persistence-kill-resume.md
       - 走查 T3 Web unary: guides/traces/web-unary-session.md
@@ -85,6 +86,7 @@ nav:
       - 走查 T5 SDK: guides/traces/sdk-stdio.md
       - 走查 T6 path 插件: guides/traces/web-plugin-path-install.md
       - 走查 T7 workflow 前台: guides/traces/workflow-foreground-run.md
+      - 走查 T8 OTLP 出站: guides/traces/telemetry-otlp-egress.md
   - 全景定位: landscape.md
   - 架构与对齐: architecture.md
   - 接口契约参考: interface-wire.md
