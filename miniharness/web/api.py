@@ -621,6 +621,9 @@ class WebApi:
             from ..interaction.user_questions import register_user_question_projection
 
             register_user_question_projection(projections)
+        from ..seams.agent_team.session_projection import register_agent_team_projection
+
+        register_agent_team_projection(projections)
         install_usage_stats(ctx)
         # 会话当前工作目录服务（对齐上游 dsh-working-directory）：装配 fs /
         # systemPrompt 前置（sessionProjections 已在上面装配）；工具随注册表收编。
@@ -655,6 +658,7 @@ class WebApi:
         self._dispose_remote_policies = apply_env_remote_access_policies(ctx)
         self._agents: dict[str, AgentLoop] = {}
         self._subagent_managers: dict[str, Any] = {}
+        self._team_services: dict[str, Any] = {}
         from ..mcp.manager import install_mcp_manager
 
         install_mcp_manager(ctx)
@@ -774,6 +778,7 @@ class WebApi:
         "llm/listConfigurableProviders": "llm_list_configurable_providers",
         "llm/discoverModels": "llm_discover_models",
         "skills/list": "skills_list",
+        "agentTeams/setEnabled": "agent_teams_set_enabled",
         "goals/get": "goals_get",
         "goals/create": "goals_create",
         "goals/edit": "goals_edit",
@@ -1828,6 +1833,51 @@ class WebApi:
             }
             for skill in skills if is_user_invocable(skill)
         ]}
+
+    # ---------- agentTeams 域（packages/team/agent-team setEnabled Remote） ----------
+
+    def _team_service_for_root(self, root_loop: AgentLoop):
+        from ..seams.agent_team import build_team_service
+
+        sid = root_loop.session.session_id
+        svc = self._team_services.get(sid)
+        if svc is not None:
+            return svc
+        mgr = self._subagent_manager(root_loop)
+        svc = build_team_service(self.ctx, mgr)
+        self._team_services[sid] = svc
+        return svc
+
+    def _root_session_parent_id(self, session_id: str) -> str | None:
+        persistence = self.ctx.get("sessionPersistence")
+        if persistence is None:
+            return None
+        info = persistence.inspect(session_id)
+        meta = info.get("meta") if isinstance(info, dict) else None
+        if not isinstance(meta, dict):
+            return None
+        parent = meta.get("parentSession")
+        return parent if isinstance(parent, str) and parent != "" else None
+
+    def agent_teams_set_enabled(self, payload: dict) -> None:
+        agent = self.resolve_terminal_agent(payload.get("agentId"))
+        enabled = payload.get("enabled")
+        if not isinstance(enabled, bool):
+            raise _Reject("gateway/bad-request", "enabled must be a boolean", {})
+        session_id = agent.session.session_id
+        parent = self._root_session_parent_id(session_id)
+        if parent is not None:
+            raise _Reject("team/lead-required",
+                          "change Team mode from the root Session",
+                          {"code": "TEAM_LEAD_REQUIRED"})
+        from ..seams.agent_team.error import TeamError
+
+        svc = self._team_service_for_root(agent)
+        try:
+            self._remote_call(lambda: svc.set_enabled(agent, enabled))
+        except TeamError as error:
+            raise _Reject(f"team/{error.code.lower().replace('_', '-')}",
+                          str(error), {"code": error.code}) from error
 
     # ---------- goal 域（packages/goal/goal 的 `goals` Remote namespace） ----------
 

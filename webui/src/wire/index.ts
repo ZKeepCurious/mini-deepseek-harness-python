@@ -34,6 +34,7 @@ export * from "./llm";
 export * from "./directoryPicker";
 export * from "./openInApp";
 export * from "./agentPresets";
+export * from "./agentTeams";
 export * from "./access";
 export * from "./pluginManager";
 export * from "./pluginMarket";

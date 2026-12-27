@@ -503,6 +503,10 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     },
     # goal（packages/goal/goal）：`goals` Remote namespace。agent 参数 wire 名
     # `agentId`；get 取 agent，create 取 request，其余取 ref（+edit 的 request）。
+    "agentTeams/setEnabled": {
+        "agentId": (STR, True),
+        "enabled": (BOOL, True),
+    },
     "goals/get": {
         "agentId": (STR, True),
     },

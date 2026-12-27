@@ -403,6 +403,26 @@ class TestSessionProjections(WebApiTest):
         self.assertEqual(error["code"], "gateway/bad-request")
 
 
+class TestAgentTeamsRemote(WebApiTest):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self._persist_tmp = tmp
+        self.addCleanup(tmp.cleanup)
+        pers = JsonlPersistence(Path(tmp.name), compression="none")
+        self.ctx.provide("sessionPersistence", pers)
+
+    def test_set_enabled_and_projection(self):
+        created = self._value(self._create())
+        session_id = created["sessionId"]
+        self._value(self.api.dispatch(
+            "agentTeams/setEnabled", "team-1",
+            {"agentId": session_id, "enabled": True}))
+        projections = self._value(self.api.dispatch(
+            "session.projections", "team-2", {"sessionId": session_id}))
+        self.assertTrue(projections["values"]["agentTeam"]["enabled"])
+
+
 class TestSessionSearch(WebApiTest):
     def test_search_finds_prompt_text_case_insensitive(self):
         session_id = self._value(self._create())["sessionId"]

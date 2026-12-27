@@ -33,6 +33,7 @@ import { groupRows } from "../trajectory/model";
 import type { ToolRow } from "../trajectory/model";
 import { SessionList } from "../ui/SessionList";
 import { SubagentPanel } from "../ui/SubagentPanel";
+import { TeamPanel } from "../ui/TeamPanel";
 import { childSessionsOf, parentSessionOf, shortSessionId } from "../wire/subagents";
 import { Trajectory } from "../ui/Trajectory";
 import { ChatView } from "../ui/ChatView";
@@ -314,6 +315,13 @@ export function App() {
             parentSessionId={bk.selectedId}
             childSessions={subagentChildren}
             onOpen={bk.selectSession}
+          />
+        )}
+        {bk.selectedId !== null && (
+          <TeamPanel
+            sessionId={bk.selectedId}
+            isRootSession={parentSession === null}
+            projection={selectedProjections?.agentTeam}
           />
         )}
         <SlotList

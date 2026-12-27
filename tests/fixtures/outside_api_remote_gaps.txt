@@ -3,7 +3,6 @@ account/getNotifications
 account/reportNotificationEvent
 agentPresets/composed
 agentPresets/label
-agentTeams/setEnabled
 appCast/dismiss
 appCast/retry
 claudeCodeMods/pressBand

@@ -86,6 +86,7 @@ class TeamService:
                 "disposalTimeoutMs",
                 cfg.disposalTimeoutMs or DEFAULT_DISPOSAL_TIMEOUT_MS),
         }
+        self._sessions = sessions
         self.activity = activity
         self.lifecycle = lifecycle
         self.journal = journal
@@ -167,6 +168,38 @@ class TeamService:
     ) -> TeamWaitResult:
         membership = self.roster.membership(caller)
         return self.activity.wait_for(membership.id, timeout_ms)
+
+    # ---------- team mode（team/mode 事件，对齐上游 setEnabled / isEnabled） ----------
+
+    def is_enabled(self, agent: AgentLoop) -> bool:
+        root = agent
+        membership = self.try_membership(agent)
+        if membership is not None:
+            root = membership.root
+        from .session_projection import projection_enabled_from_events
+
+        events = [dict(event) if getattr(event, "get", None) is not None else event
+                  for event in root.session.own_events()]
+        normalized = []
+        for event in events:
+            row = dict(event)
+            data = row.get("data")
+            if data is not None and not isinstance(data, dict):
+                row["data"] = dict(data)
+            normalized.append(row)
+        return projection_enabled_from_events(normalized, root.id)
+
+    def set_enabled(self, agent: AgentLoop, enabled: bool) -> None:
+        root = agent
+        membership = self.try_membership(agent)
+        if membership is not None:
+            root = membership.root
+        if root is not agent:
+            raise TeamError(
+                "change Team mode from the root Session", "TEAM_LEAD_REQUIRED")
+        if self.is_enabled(agent) != enabled:
+            root.session.append("team/mode", {"enabled": enabled})
+            self._sessions.flush(root.session)
 
     # ---------- view ----------
 

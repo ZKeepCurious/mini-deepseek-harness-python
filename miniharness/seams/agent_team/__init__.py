@@ -30,10 +30,38 @@ __all__ = [
     "TeamJournal",
     "TeamRuntimeLifecycle",
     "ServiceKey",
+    "build_team_service",
     "install_agent_team",
 ]
 
 ServiceKey = "agentTeams"
+
+
+def build_team_service(
+    ctx: Any,
+    manager: Any,
+    config: Config | dict | None = None,
+) -> TeamService:
+    """构造 TeamService（不写 ctx.agentTeams；web 按 root 会话缓存多实例）。"""
+    agents = ctx.get("agents")
+    sessions = ctx.get("sessions")
+    persistence = ctx.get("sessionPersistence")
+    if persistence is None:
+        persistence = getattr(manager, "persistence", None)
+    if agents is None or sessions is None or persistence is None:
+        raise RuntimeError(
+            "build_team_service requires ctx.agents, ctx.sessions, and "
+            "sessionPersistence (or manager.persistence)")
+    activity = TeamActivity()
+    if isinstance(config, dict):
+        config = resolve_public_config(config)
+    lifecycle = TeamRuntimeLifecycle(
+        (config.disposalTimeoutMs if config and config.disposalTimeoutMs else DEFAULT_DISPOSAL_TIMEOUT_MS)
+    )
+    journal = TeamJournal(sessions, lambda root: activity.wake(root.id))
+    return TeamService(
+        agents, sessions, persistence, manager, activity, lifecycle, journal, config,
+    )
 
 
 def install_agent_team(
@@ -64,17 +92,7 @@ def install_agent_team(
             "sessionPersistence service (or a continuation manager with .persistence)"
         )
 
-    activity = TeamActivity()
-    if isinstance(config, dict):
-        config = resolve_public_config(config)
-    lifecycle = TeamRuntimeLifecycle(
-        (config.disposalTimeoutMs if config and config.disposalTimeoutMs else DEFAULT_DISPOSAL_TIMEOUT_MS)
-    )
-    journal = TeamJournal(sessions, lambda root: activity.wake(root.id))
-
-    service = TeamService(
-        agents, sessions, persistence, manager, activity, lifecycle, journal, config,
-    )
+    service = build_team_service(ctx, manager, config)
     ctx.provide(ServiceKey, service)
 
     def on_session_event(payload):
