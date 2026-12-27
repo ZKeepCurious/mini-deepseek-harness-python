@@ -67,6 +67,8 @@ export DEEPSEEK_API_KEY=sk-...
 python examples/real_api_demo.py
 ```
 
+Path 插件安装教程与随附示例包见 [docs/guides/plugin-examples.md](docs/guides/plugin-examples.md)（`examples/plugins/`）。
+
 ```sh
 pip install -e .
 miniharness    # 同 python -m miniharness.cli

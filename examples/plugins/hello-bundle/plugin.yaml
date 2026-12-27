@@ -1,0 +1,4 @@
+id: hello-bundle
+module: hello_plugin
+version: 1.0.0
+description: Tutorial path bundle — greeter service via ctx.provide

@@ -606,6 +606,7 @@ miniharness/
 | `ptc/run_code.py` | 04、06 | `packages/core/tools/src/ptc.ts` | PTC 模式 `run_code` 工具（上游 `createRunCodeTool`）：程序经 `tools.<name>` 调用 agent 可见工具（嵌套子派发）；每次子派发落 `tool/ptc-dispatch-start` / `tool/ptc-dispatch`（`rootCallId`/`parentCallId`/`subCallId`=`<parent>:ptc:<n>`/`name`/`arguments`/`isError`/`content`）；只有外层精心挑选的结果进模型历史。`describe`/`parameters` 按 runtime 语言取 flavor（typescript/python）。owner 契约：`stateOwner` = 调用 Agent（无沙箱策略时），首次调用在 `agent.ctx` 登记 effect，owner 结束时 `release(agent)`（上游 ptc.ts）。载体差异：上游用 registry 分阶段调度接口（prepare/dispatch/finalize/finish）+ 并发池，mini 经 `run_pipeline` 顺序执行（事件序与 payload 形状对齐，并发上限简化登记） |
 | `demo.py` | 00 | `packages/examples/agent-spine-demo` | 教学入口，保留顶层（`python -m miniharness.demo`） |
 | `example_plugins.py` | 00 | `examples/` | 教学示例，保留顶层 |
+| `examples/plugins/*` | 07 | `packages/boot/plugin-manager`（path 安装面） | 随仓库 path bundle 教程（`plugin.yaml` + `apply`）；安装见 `docs/guides/plugin-examples.md`；`tests/test_plugin_examples.py` |
 
 ## 3. 依赖方向规则 {#sec-3}
 

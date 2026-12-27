@@ -1,0 +1,4 @@
+id: echo-tool-bundle
+module: echo_tool_plugin
+version: 1.0.0
+description: Tutorial path bundle — registers bundle_echo when ctx.tools is present
