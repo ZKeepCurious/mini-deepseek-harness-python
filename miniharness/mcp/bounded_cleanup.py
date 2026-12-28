@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -20,17 +19,12 @@ async def await_bounded(
     *,
     timeout_s: float,
 ) -> tuple[bool, str | None]:
-    """在限时内运行一步清理。返回 (是否在限时内完成, 错误文本)。"""
-    task = asyncio.create_task(factory())
+    """在限时内运行一步清理（与调用方同 task，满足 anyio CM 约束）。"""
     try:
-        await asyncio.wait_for(task, timeout=timeout_s)
+        await asyncio.wait_for(factory(), timeout=timeout_s)
         return True, None
     except BaseException as error:  # noqa: BLE001 - 清理语义：记录而不冒泡
         message = str(error) if str(error) else CLEANUP_UNSETTLED
-        if not task.done():
-            task.cancel()
-        with contextlib.suppress(BaseException):
-            await task
         return False, message
 
 
@@ -53,7 +47,7 @@ async def finish_generation_close(
             except asyncio.CancelledError:
                 raise
             except BaseException as error:  # noqa: BLE001
-                cleanup_error = cleanup_error or str(error)
+                cleanup_error = cleanup_error or (str(error) if str(error) else CLEANUP_UNSETTLED)
 
     try:
         await asyncio.wait_for(work(), timeout=timeout_s)
@@ -61,8 +55,6 @@ async def finish_generation_close(
         if cleanup_error is not None:
             result["cleanupError"] = cleanup_error
         return result
-    except asyncio.CancelledError:
-        raise
     except BaseException as error:  # noqa: BLE001
         message = cleanup_error or (str(error) if str(error) else CLEANUP_UNSETTLED)
         return {
