@@ -45,8 +45,9 @@ async def finish_generation_close(
 
     MCP/anyio 要求 transport CM 的 exit 与 enter 在同一 task，且不能被 ``shield`` /
     ``create_task`` 包一层。逐步在同 task 内 ``await``；步骤若因 cancel scope 打出
-    ``CancelledError``，记录并继续关闭后续资源（典型顺序：session → transport）。
-    整个 ``work()`` 再被 ``wait_for`` 包起来会在 Py3.10–3.11 与 SDK 打架。
+    ``wait_for(step())`` 会取消进行中的 anyio ``__aexit__``，在 Py3.10–3.11 上留下
+    cancel scope 并触发 ``different task`` / ``Event loop is closed``；仅限步前检查
+    deadline，步内只做同 task 的裸 ``await``。
     """
     close_observed = False
     cleanup_error: str | None = None
@@ -60,7 +61,7 @@ async def finish_generation_close(
             cleanup_error = cleanup_error or CLEANUP_UNSETTLED
             break
         try:
-            await asyncio.wait_for(step(), timeout=remaining)
+            await step()
             close_observed = True
         except asyncio.TimeoutError:
             budget_exhausted = True
@@ -68,7 +69,8 @@ async def finish_generation_close(
             break
         except BaseException as error:  # noqa: BLE001
             if _is_cancellation(error):
-                continue
+                cleanup_error = cleanup_error or (str(error) if str(error) else CLEANUP_UNSETTLED)
+                break
             cleanup_error = cleanup_error or (str(error) if str(error) else CLEANUP_UNSETTLED)
 
     if close_observed:
