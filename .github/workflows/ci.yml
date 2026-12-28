@@ -21,7 +21,8 @@ jobs:
       - name: Install dependencies
         run: pip install -e .[web] coverage
       - name: Compile all sources
-        run: python -m compileall -q miniharness tests examples
+        # `.wf.py` 教程脚本是 workflow 引擎片段（顶层 return），非普通模块。
+        run: python -m compileall -q miniharness tests examples -x "\.wf\.py$"
       - name: Run unit tests with coverage
         env:
           # windows-acl 真内核 e2e（tests/test_windows_acl_e2e.py）仅在真实

@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import {
   agentTeamProjectionOf,
   setAgentTeamEnabled,
-  type TeamProjection,
   type TeamTaskView,
 } from "../wire/agentTeams";
 import { RpcFailure } from "../wire";

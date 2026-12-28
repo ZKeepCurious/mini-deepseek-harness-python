@@ -1,6 +1,6 @@
 // `agentTeams` Remote（packages/team/agent-team @Remote setEnabled）.
 
-import { rpc } from "./rpc";
+import { rpc, type RpcOptions } from "./rpc";
 
 export interface TeamTaskView {
   id: string;
@@ -70,7 +70,7 @@ export function agentTeamProjectionOf(value: unknown): TeamProjection | null {
 export async function setAgentTeamEnabled(
   agentId: string,
   enabled: boolean,
-  options?: { signal?: AbortSignal },
+  opts?: RpcOptions,
 ): Promise<void> {
-  await rpc("agentTeams/setEnabled", { agentId, enabled }, options);
+  await rpc("agentTeams/setEnabled", { agentId, enabled }, opts);
 }
