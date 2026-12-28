@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from typing import Any
 
@@ -45,20 +46,27 @@ async def probe_server_config(_ctx: Context, config: dict,
     session: ClientSession | None = None
     cm_stack: list[Any] = []
 
+    async def _close_cm(coro_factory, timeout_s: float) -> None:
+        nonlocal cleanup_error
+        task = asyncio.create_task(coro_factory())
+        try:
+            await asyncio.wait_for(task, timeout=timeout_s)
+        except BaseException as error:  # noqa: BLE001 - teardown 只记 cleanupError，不冒泡
+            cleanup_error = cleanup_error or str(error)
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+
     async def _close_all() -> None:
         nonlocal close_confirmed, cleanup_error, session
         if session is not None:
-            try:
-                await asyncio.wait_for(session.__aexit__(None, None, None), timeout=5.0)
-            except Exception as error:  # noqa: BLE001
-                cleanup_error = str(error)
+            await _close_cm(
+                lambda: session.__aexit__(None, None, None), 5.0)
             session = None
         while cm_stack:
             cm = cm_stack.pop()
-            try:
-                await asyncio.wait_for(cm.__aexit__(None, None, None), timeout=5.0)
-            except Exception as error:  # noqa: BLE001
-                cleanup_error = cleanup_error or str(error)
+            await _close_cm(lambda cm=cm: cm.__aexit__(None, None, None), 5.0)
         close_confirmed = cleanup_error is None
 
     try:
