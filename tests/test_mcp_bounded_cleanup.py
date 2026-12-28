@@ -25,7 +25,7 @@ class BoundedCleanupTest(unittest.TestCase):
 
     def test_unsettled_when_transport_opened_and_no_step_completed(self):
         async def hang():
-            await asyncio.sleep(10)
+            await asyncio.wait_for(asyncio.sleep(10), timeout=0.05)
 
         async def run():
             return await finish_generation_close(
@@ -40,7 +40,7 @@ class BoundedCleanupTest(unittest.TestCase):
 
     def test_no_transport_means_confirmed_on_unsettled(self):
         async def hang():
-            await asyncio.sleep(10)
+            await asyncio.wait_for(asyncio.sleep(10), timeout=0.05)
 
         async def run():
             return await finish_generation_close(
