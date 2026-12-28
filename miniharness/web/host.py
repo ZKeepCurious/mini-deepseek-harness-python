@@ -14,12 +14,21 @@ def _parse_host(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
 
 
 def is_wildcard_host(value: str) -> bool:
-    """host 是否为通配监听地址（0.0.0.0 / ::）。"""
+    """host 是否为通配监听地址（0.0.0.0 / :: / IPv4-mapped 0.0.0.0）。"""
+    lowered = value.strip().lower()
+    if lowered in ("0.0.0.0", "::", "::ffff:0.0.0.0"):
+        return True
     try:
-        return _parse_host(value).is_unspecified
+        addr = _parse_host(value)
+        if addr.is_unspecified:
+            return True
+        if isinstance(addr, ipaddress.IPv6Address):
+            mapped = addr.ipv4_mapped
+            if mapped is not None and mapped.is_unspecified:
+                return True
+        return False
     except ValueError:
-        lowered = value.strip().lower()
-        return lowered in ("0.0.0.0", "::")
+        return False
 
 
 def is_loopback_host(value: str) -> bool:
