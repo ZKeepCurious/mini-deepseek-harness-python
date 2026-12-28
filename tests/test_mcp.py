@@ -34,6 +34,7 @@ from miniharness.mcp.tools import (
     sync_tools,
 )
 from miniharness.mcp.types import (
+    DEFAULT_CLOSE_TIMEOUT_MS,
     RECONNECT_DEFAULTS,
     resolve_mcp_config,
     resolve_reconnect_policy,
@@ -87,6 +88,10 @@ class TestTypes(unittest.TestCase):
     def test_config_fail_loud(self):
         with self.assertRaises((ValueError, TypeError)):
             resolve_mcp_config({})
+
+    def test_config_close_timeout_default(self):
+        cfg = resolve_mcp_config({**_BASE, "serverName": "x"})
+        self.assertEqual(cfg["closeTimeoutMs"], DEFAULT_CLOSE_TIMEOUT_MS)
 
 
 class TestCreateOutput(unittest.TestCase):

@@ -27,9 +27,8 @@ def _run_cli(argv, env=None):
              mock_patch.object(sys, "exit", fake_exit):
             try:
                 cli.main(argv)
-            except SystemExit as exc:
-                if code[0] is None:
-                    code[0] = exc.code if isinstance(exc.code, int) else 1
+            except SystemExit:
+                pass
     return "".join(out), "".join(err), code[0]
 
 

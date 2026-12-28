@@ -32,6 +32,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import Implementation, ToolListChangedNotification
 
 from ..core.scope import Context
+from .bounded_cleanup import finish_generation_close
 from .tools import ToolBridgeOptions, sync_tools
 from .transport import create_http_parameters, create_stdio_parameters, pick_errlog
 from .types import GENERATION_CLOSE_TIMEOUT_MS
@@ -329,26 +330,43 @@ class McpServerConnection:
             with contextlib.suppress(asyncio.CancelledError):
                 await watchdog
         session = generation.session
-        try:
-            if session is not None:
-                # 必须在进入 session 的同一 task 里 aexit（anyio cancel scope）。
-                await session.__aexit__(None, None, None)
-        except Exception as error:  # noqa: BLE001 - 关闭尽力而为，仍走确认屏障
-            logger.debug("%s: session exit: %s", self._label, error)
         cm = generation.cm
         http_client = generation.http_client
-        if cm is None and http_client is None:
-            return True  # 无重物在轨（如进程从未 spawn），无孤儿进程风险
-        try:
-            if cm is not None:
-                await cm.__aexit__(None, None, None)
-        except Exception:  # noqa: BLE001 - 关闭是尽力而为，之后仍走确认屏障
-            pass
+        transport_opened = session is not None or cm is not None or http_client is not None
+        close_steps: list[Any] = []
+        if session is not None:
+
+            async def _session_exit(s=session):
+                await s.__aexit__(None, None, None)
+
+            close_steps.append(_session_exit)
+        if cm is not None:
+
+            async def _cm_exit(c=cm):
+                await c.__aexit__(None, None, None)
+
+            close_steps.append(_cm_exit)
         if http_client is not None:
-            try:
-                await http_client.aclose()
-            except Exception:  # noqa: BLE001
-                pass
+
+            async def _http_exit(client=http_client):
+                await client.aclose()
+
+            close_steps.append(_http_exit)
+        if not close_steps:
+            if generation.lost is None:
+                return True
+        else:
+            close_timeout_s = self._config["closeTimeoutMs"] / 1000
+            closure = await finish_generation_close(
+                close_steps,
+                timeout_s=close_timeout_s,
+                transport_opened=transport_opened,
+            )
+            if closure.get("cleanupError") is not None:
+                logger.debug("%s: generation close: %s", self._label, closure["cleanupError"])
+            if not closure["closeConfirmed"]:
+                generation.closure_uncertain = True
+                return False
         if generation.lost is None:
             return True
         deadline = time.monotonic() + GENERATION_CLOSE_TIMEOUT_MS / 1000

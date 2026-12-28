@@ -14,6 +14,7 @@ __all__ = [
     "MAX_TIMER_DELAY_MS",
     "DEFAULT_TOOL_CALL_TIMEOUT_MS",
     "DEFAULT_MAX_INSTRUCTION_BYTES",
+    "DEFAULT_CLOSE_TIMEOUT_MS",
     "GENERATION_CLOSE_TIMEOUT_MS",
     "SERVER_NAME_PATTERN",
     "RECONNECT_DEFAULTS",
@@ -30,9 +31,12 @@ DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
 #: 归因 server instructions 的默认 UTF-8 字节上限（上游 connection.ts:49）。
 DEFAULT_MAX_INSTRUCTION_BYTES = 32_768
 
+#: 传输清理默认预算（上游 config.ts DEFAULT_CLOSE_TIMEOUT_MS）。
+DEFAULT_CLOSE_TIMEOUT_MS = 5_000
+
 #: 关闭一代连接的传输级确认屏障（上游 connection.ts:54，SDK stdio 传输持有
 #: 两个两秒终止宽限，再留一秒给进程-关闭证据；超时 fail closed 防重叠子进程）。
-GENERATION_CLOSE_TIMEOUT_MS = 5_000
+GENERATION_CLOSE_TIMEOUT_MS = DEFAULT_CLOSE_TIMEOUT_MS
 
 #: serverName 合法区间，保持在公共工具名预算之下（上游 index.ts:40）。
 SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -109,6 +113,11 @@ def resolve_mcp_config(config: dict) -> dict:
     if not isinstance(max_instruction_bytes, int) or isinstance(max_instruction_bytes, bool) \
             or max_instruction_bytes < 1:
         raise ValueError("mcp-client config.maxInstructionBytes must be a positive integer")
+    close_timeout_ms = config.get("closeTimeoutMs", DEFAULT_CLOSE_TIMEOUT_MS)
+    if not isinstance(close_timeout_ms, int) or isinstance(close_timeout_ms, bool) \
+            or not (1 <= close_timeout_ms <= MAX_TIMER_DELAY_MS):
+        raise ValueError(
+            f"mcp-client config.closeTimeoutMs must be an integer in 1..{MAX_TIMER_DELAY_MS}")
     reconnect = resolve_reconnect_policy(
         config.get("reconnect"),
         f"mcp-client({server_name}): reconnect",
@@ -117,6 +126,7 @@ def resolve_mcp_config(config: dict) -> dict:
         "transport": transport,
         "serverName": server_name,
         "toolCallTimeoutMs": timeout,
+        "closeTimeoutMs": close_timeout_ms,
         "failOnStartupError": bool(config.get("failOnStartupError", False)),
         "maxInstructionBytes": max_instruction_bytes,
         "reconnect": reconnect,

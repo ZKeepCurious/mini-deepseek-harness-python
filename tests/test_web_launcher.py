@@ -19,8 +19,10 @@ class WebLauncherTest(unittest.TestCase):
         self.assertEqual(opts["ws_ping_timeout"], 4.0)
 
     def test_rejects_wildcard_host(self):
-        with self.assertRaises(SystemExit):
-            validate_listen_host("0.0.0.0")
+        for host in ("0.0.0.0", "::ffff:0.0.0.0"):
+            with self.subTest(host=host):
+                with self.assertRaises(SystemExit):
+                    validate_listen_host(host)
 
     def test_non_loopback_requires_token(self):
         token = os.environ.get("MINIHARNESS_WEB_TOKEN")

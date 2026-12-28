@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import time
 from typing import Any
 
@@ -15,6 +14,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import Implementation
 
 from ..core.scope import Context
+from .bounded_cleanup import finish_generation_close
 from .transport import create_http_parameters, create_stdio_parameters, pick_errlog
 from .types import resolve_mcp_config
 
@@ -34,40 +34,24 @@ async def probe_server_config(_ctx: Context, config: dict,
                               *, timeout_ms: int = _DEFAULT_TIMEOUT_MS) -> dict:
     """探测一个 server 配置，返回 `McpProbeResult` 形状（含 closeConfirmed）。"""
     normalized = resolve_mcp_config(config)
+    close_timeout_s = normalized["closeTimeoutMs"] / 1000
     started_at = time.monotonic()
     stage = "connect"
-    close_confirmed = False
-    cleanup_error: str | None = None
-    outcome: dict[str, Any]
+    outcome: dict[str, Any] = {
+        "ok": False,
+        "stage": stage,
+        "message": "probe did not run",
+        "durationMs": 0,
+        "closeConfirmed": False,
+    }
 
     def remaining_s() -> float:
         return max(0.05, (timeout_ms / 1000) - (time.monotonic() - started_at))
 
     session: ClientSession | None = None
     cm_stack: list[Any] = []
-
-    async def _close_cm(coro_factory, timeout_s: float) -> None:
-        nonlocal cleanup_error
-        task = asyncio.create_task(coro_factory())
-        try:
-            await asyncio.wait_for(task, timeout=timeout_s)
-        except BaseException as error:  # noqa: BLE001 - teardown 只记 cleanupError，不冒泡
-            cleanup_error = cleanup_error or str(error)
-            if not task.done():
-                task.cancel()
-            with contextlib.suppress(BaseException):
-                await task
-
-    async def _close_all() -> None:
-        nonlocal close_confirmed, cleanup_error, session
-        if session is not None:
-            await _close_cm(
-                lambda: session.__aexit__(None, None, None), 5.0)
-            session = None
-        while cm_stack:
-            cm = cm_stack.pop()
-            await _close_cm(lambda cm=cm: cm.__aexit__(None, None, None), 5.0)
-        close_confirmed = cleanup_error is None
+    http_client: Any = None
+    transport_opened = False
 
     try:
         if normalized["transport"] == "stdio":
@@ -78,7 +62,6 @@ async def probe_server_config(_ctx: Context, config: dict,
         else:
             params = create_http_parameters(normalized)
             headers = params.get("headers") or {}
-            http_client = None
             if headers:
                 import httpx
 
@@ -86,8 +69,8 @@ async def probe_server_config(_ctx: Context, config: dict,
             cm = streamable_http_client(params["url"], http_client=http_client)
             read, write = await cm.__aenter__()
             cm_stack.append(cm)
-            if http_client is not None:
-                cm_stack.append(http_client)
+
+        transport_opened = True
 
         session = ClientSession(
             read, write,
@@ -128,8 +111,33 @@ async def probe_server_config(_ctx: Context, config: dict,
             "closeConfirmed": False,
         }
     finally:
-        await _close_all()
-        outcome["closeConfirmed"] = close_confirmed
-        if cleanup_error is not None:
-            outcome["cleanupError"] = cleanup_error
+        close_steps: list[Any] = []
+        if session is not None:
+
+            async def _session_exit(s=session):
+                await s.__aexit__(None, None, None)
+
+            close_steps.append(_session_exit)
+        while cm_stack:
+            cm = cm_stack.pop()
+
+            async def _cm_exit(c=cm):
+                await c.__aexit__(None, None, None)
+
+            close_steps.append(_cm_exit)
+        if http_client is not None and http_client not in cm_stack:
+
+            async def _http_close(client=http_client):
+                await client.aclose()
+
+            close_steps.append(_http_close)
+
+        closure = await finish_generation_close(
+            close_steps,
+            timeout_s=close_timeout_s,
+            transport_opened=transport_opened,
+        )
+        outcome["closeConfirmed"] = closure["closeConfirmed"]
+        if closure.get("cleanupError") is not None:
+            outcome["cleanupError"] = closure["cleanupError"]
     return outcome
