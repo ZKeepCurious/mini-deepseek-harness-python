@@ -341,6 +341,7 @@ class GatewayStreams:
 
     async def _pump_api_subscription(self, factory, invocation: StreamInvocation):
         subscription = factory()
+        loop = asyncio.get_running_loop()
         try:
             while True:
                 if invocation.signal is not None and _signal_aborted(invocation.signal):
@@ -355,7 +356,8 @@ class GatewayStreams:
                             subscription.error["code"], subscription.error["message"])
                     return
                 wake = asyncio.Event()
-                subscription.set_waiter(wake.set)
+                # observeState 等在后台线程 _push；asyncio.Event 须在事件循环线程 set。
+                subscription.set_waiter(lambda: loop.call_soon_threadsafe(wake.set))
                 frame = subscription.pull()
                 if frame is not None:
                     subscription.set_waiter(None)
