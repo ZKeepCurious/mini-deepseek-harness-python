@@ -539,10 +539,15 @@ class PluginManager(Service):
         }
 
     def _installed_manifest(self, name: str) -> dict | None:
-        directory = os.path.join(self._installed_root(), name)
-        if not os.path.isdir(directory):
+        directory = self.installed_plugin_directory(name)
+        if directory is None:
             return None
         return load_plugin_manifest(directory)
+
+    def installed_plugin_directory(self, plugin_id: str) -> str | None:
+        """`installed-plugins/<plugin_id>` 目录；不存在则 None。"""
+        directory = os.path.join(self._installed_root(), plugin_id)
+        return directory if os.path.isdir(directory) else None
 
     def _remove_bundle_files(self, plugin_id: str) -> bool:
         lock_path = os.path.join(self._editor._profile_dir, "package.json")

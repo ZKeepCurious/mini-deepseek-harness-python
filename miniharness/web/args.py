@@ -20,9 +20,12 @@
 嵌套对象（content / address / action）只校验其是 object/array，不做深层结构校验
 ——深层语义由 handler 的既有校验承担。
 
-每个方法的参数集来自上游 `packages/api/session-controller/src/types.ts` 的
-request 接口（不带 `?` 即 required）。mini 单适配器对 `cursor`（list）上限忽略，
-但为保持 wire 兼容仍允许其出现（optional str）。
+**Typert wire（对齐 gateway `assertExactArguments`）**：`@Remote` 方法的 JSON 形参在
+wire 上用 **参数名** 作 `args` 的键——单参且名为 `request` 时必须是
+`args: { request: <RequestType> }`，**不得**把 `SessionCreateRequest` 等字段扁平淡
+进 `args` 顶层。例外：多形参或形参名非 `request`（如 `directoryPicker/list` 的
+`path`）按 controller 签名保留顶层键。内层字段集来自
+`packages/api/session-controller/src/types.ts` 等（`?` → optional）。
 """
 from __future__ import annotations
 
@@ -32,8 +35,10 @@ from typing import Any
 __all__ = [
     "BoundaryReject",
     "canonical_endpoint",
+    "normalize_typert_request_args",
     "validate_args",
     "boundary_error_message",
+    "wrap_typert_request",
 ]
 
 STR = "str"
@@ -60,24 +65,8 @@ class BoundaryReject(Exception):
 
 #: 每方法参数规格：字段 → (类型, required)。类型见模块级 STR/INT/OBJ/ARR。
 _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
-    "session/list": {
-        "cursor": (STR, False),
-    },
-    "session/search": {
-        "query": (STR, True),
-    },
-    "session/create": {
-        "workspaceId": (STR, False),
-        "cwd": (STR, False),
-        "sessionId": (STR, False),
-        "agentPreset": (STR, False),
-    },
-    "session/selectModel": {
-        "sessionId": (STR, True),
-        "provider": (STR, True),
-        "model": (STR, True),
-        "reasoningEffort": (STR, False),
-    },
+    # session/*（除 control）与 workspace/* 多数 unary：`args` 仅 `{request: …}`，
+    # 见 `_TYPERT_REQUEST_BODY` + `_apply_typert_request_wire_specs`。
     "models/catalog": {},
     "models/initializeDefaultModel": {},
     "desktopFiles/canOpen": {},
@@ -88,73 +77,6 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     },
     "desktopFiles/applications": {
         "path": (STR, True),
-    },
-    "session/rename": {
-        "sessionId": (STR, True),
-        "title": (STR, True),
-    },
-    "session/fork": {
-        "sessionId": (STR, True),
-        "atSeq": (INT, False),
-        "forkCut": (OBJ, False),
-        "allowMigration": (BOOL, False),
-    },
-    "session/prompt": {
-        "requestId": (STR, True),
-        "sessionId": (STR, True),
-        "mode": (STR, True),
-        "content": (ARR, True),
-        "clientTimeZone": (STR, False),
-    },
-    "session/attachment": {
-        "sessionId": (STR, True),
-        "attachmentId": (STR, True),
-    },
-    "session/updateQueue": {
-        "sessionId": (STR, True),
-        "itemId": (STR, True),
-        "action": (OBJ, True),
-    },
-    "session/resumeQueue": {
-        "sessionId": (STR, True),
-    },
-    "session/cancel": {
-        "sessionId": (STR, True),
-    },
-    "session/projections": {
-        "sessionId": (STR, True),
-    },
-    "session/events": {
-        "address": (OBJ, True),
-        "throughSeq": (INT, False),
-        "beforeSeq": (INT, False),
-        "maxMessages": (INT, False),
-        "turnWindow": (OBJ, False),
-    },
-    "session/state": {
-        "sessionId": (STR, True),
-    },
-    "session/wait": {
-        "sessionId": (STR, True),
-        "timeoutMs": (INT, False),
-        "afterSeq": (INT, False),
-        "maxMessages": (INT, False),
-    },
-    "session/observeEvent": {
-        "address": (OBJ, True),
-    },
-    "session/observeProjections": {
-        "sessionId": (STR, True),
-    },
-    "session/observeState": {
-        "sessionId": (STR, True),
-    },
-    "session/follow": {
-        "address": (OBJ, True),
-        "maxMessages": (INT, False),
-        "turnWindow": (OBJ, False),
-        "activate": (BOOL, False),
-        "assistantStream": (BOOL, False),
     },
     "session/control": {},
     "pluginInventory/list": {},
@@ -218,6 +140,63 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "spec": (STR, False),
         "requestId": (STR, False),
         "approvedBuilds": (ARR, False),
+    },
+    "dynamicCordisRunner/inventory": {},
+    "dynamicCordisRunner/runHostHalf": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+        "packageId": (STR, False),
+        "mode": (STR, False),
+        "requestId": (STR_OR_NULL, False),
+        "approveFutureVersions": (BOOL, False),
+    },
+    "dynamicCordisRunner/getClientCode": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+        "pluginRunId": (STR, True),
+    },
+    "dynamicCordisRunner/invoke": {
+        "pluginId": (STR, True),
+        "pluginRunId": (STR, True),
+        "method": (STR, True),
+        "args": (OBJ, False),
+    },
+    "dynamicCordisRunner/stopFromPanel": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+    },
+    "dynamicCordisRunner/undefineFromPanel": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+    },
+    "dynamicCordisRunner/syncInspectManifest": {
+        "providers": (ARR, True),
+    },
+    "dynamicCordisRunner/resolveInspectQuery": {
+        "agentId": (STR, True),
+        "requestId": (STR, True),
+        "resolution": (OBJ, True),
+    },
+    "dynamicCordisRunner/resolveRequestRun": {
+        "requestId": (STR, True),
+        "resolution": (OBJ, True),
+    },
+    "dynamicCordisRunner/settleUserRun": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+        "resolution": (OBJ, True),
+    },
+    "dynamicCordisRunner/reportRenderFailure": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+        "pluginRunId": (STR, True),
+        "failure": (OBJ, True),
+    },
+    "dynamicCordisRunner/reportClientGuardFailure": {
+        "agentId": (STR, True),
+        "pluginId": (STR, True),
+        "pluginRunId": (STR, True),
+        "failure": (OBJ, True),
     },
     "remoteConnection/status": {
         "id": (STR_OR_NULL, True),
@@ -335,51 +314,8 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
         "id": (STR, True),
         "confirmed": (BOOL, True),
     },
-    # workspace-controller（packages/api/workspace-controller）：请求对象字段扁平化。
-    "workspace/create": {
-        "path": (STR, True),
-    },
     # dsh-v0.2.0-rc.2：initializeDefault 删除入参（固定目录 default-workspace）。
     "workspace/initializeDefault": {},
-    "workspace/rename": {
-        "workspaceId": (STR, True),
-        "title": (STR, True),
-    },
-    "workspace/delete": {
-        "workspaceId": (STR, True),
-    },
-    "workspace/insertBefore": {
-        "workspaceId": (STR, True),
-        "beforeWorkspaceId": (STR, False),
-    },
-    "workspace/insertSessionBefore": {
-        "workspaceId": (STR, True),
-        "sessionId": (STR, True),
-        "beforeSessionId": (STR, False),
-    },
-    "workspace/archiveSession": {
-        "sessionId": (STR, True),
-        "stopActivity": (BOOL, False),
-    },
-    "workspace/archiveAllSessions": {
-        "workspaceId": (STR, True),
-    },
-    "workspace/unarchiveSession": {
-        "sessionId": (STR, True),
-    },
-    "workspace/pinSession": {
-        "sessionId": (STR, True),
-    },
-    "workspace/unpinSession": {
-        "sessionId": (STR, True),
-    },
-    "workspace/checkResources": {
-        "resources": (ARR, True),
-    },
-    "workspace/updateEnvironment": {
-        "environmentId": (STR, True),
-        "resources": (ARR, True),
-    },
     "workspace/follow": {},
     # workspace-files（packages/api/workspace-files）：scope wire = `workspaceFileScopeId`。
     "workspaceFiles/read": {
@@ -665,6 +601,212 @@ _SPECS: dict[str, dict[str, tuple[str, bool]]] = {
     "schedule/deliveryLimits": {},
 }
 
+#: typert 单 JSON 形参且 wire 名为 `request` 的端点 → 内层 Request 字段校验表。
+_TYPERT_REQUEST_WIRE: dict[str, tuple[str, bool]] = {"request": (OBJ, True)}
+_TYPERT_REQUEST_BODY: dict[str, dict[str, tuple[str, bool]]] = {
+    "session/list": {
+        "cursor": (STR, False),
+    },
+    "session/search": {
+        "query": (STR, True),
+    },
+    "session/create": {
+        "workspaceId": (STR, False),
+        "cwd": (STR, False),
+        "sessionId": (STR, False),
+        "agentPreset": (STR, False),
+    },
+    "session/selectModel": {
+        "sessionId": (STR, True),
+        "provider": (STR, True),
+        "model": (STR, True),
+        "reasoningEffort": (STR, False),
+    },
+    "session/rename": {
+        "sessionId": (STR, True),
+        "title": (STR, True),
+    },
+    "session/fork": {
+        "sessionId": (STR, True),
+        "atSeq": (INT, False),
+        "forkCut": (OBJ, False),
+        "allowMigration": (BOOL, False),
+    },
+    "session/prompt": {
+        "requestId": (STR, True),
+        "sessionId": (STR, True),
+        "mode": (STR, True),
+        "content": (ARR, True),
+        "clientTimeZone": (STR, False),
+    },
+    "session/attachment": {
+        "sessionId": (STR, True),
+        "attachment": (OBJ, True),
+    },
+    "session/updateQueue": {
+        "sessionId": (STR, True),
+        "itemId": (STR, True),
+        "action": (OBJ, True),
+    },
+    "session/resumeQueue": {
+        "sessionId": (STR, True),
+    },
+    "session/cancel": {
+        "sessionId": (STR, True),
+    },
+    "session/projections": {
+        "sessionId": (STR, True),
+    },
+    "session/events": {
+        "address": (OBJ, True),
+        "throughSeq": (INT, False),
+        "beforeSeq": (INT, False),
+        "maxMessages": (INT, False),
+        "turnWindow": (OBJ, False),
+    },
+    "session/state": {
+        "sessionId": (STR, True),
+    },
+    "session/wait": {
+        "sessionId": (STR, True),
+        "timeoutMs": (INT, False),
+        "afterSeq": (INT, False),
+        "maxMessages": (INT, False),
+    },
+    "session/observeEvent": {
+        "address": (OBJ, True),
+    },
+    "session/observeProjections": {
+        "sessionId": (STR, True),
+    },
+    "session/observeState": {
+        "sessionId": (STR, True),
+    },
+    "session/follow": {
+        "address": (OBJ, True),
+        "maxMessages": (INT, False),
+        "turnWindow": (OBJ, False),
+        "activate": (BOOL, False),
+        "assistantStream": (BOOL, False),
+    },
+    "workspace/create": {
+        "path": (STR, True),
+    },
+    "workspace/rename": {
+        "workspaceId": (STR, True),
+        "title": (STR, True),
+    },
+    "workspace/delete": {
+        "workspaceId": (STR, True),
+    },
+    "workspace/insertBefore": {
+        "workspaceId": (STR, True),
+        "beforeWorkspaceId": (STR, False),
+    },
+    "workspace/insertSessionBefore": {
+        "workspaceId": (STR, True),
+        "sessionId": (STR, True),
+        "beforeSessionId": (STR, False),
+    },
+    "workspace/archiveSession": {
+        "sessionId": (STR, True),
+        "stopActivity": (BOOL, False),
+    },
+    "workspace/archiveAllSessions": {
+        "workspaceId": (STR, True),
+    },
+    "workspace/unarchiveSession": {
+        "sessionId": (STR, True),
+    },
+    "workspace/pinSession": {
+        "sessionId": (STR, True),
+    },
+    "workspace/unpinSession": {
+        "sessionId": (STR, True),
+    },
+    "workspace/checkResources": {
+        "resources": (ARR, True),
+    },
+    "workspace/updateEnvironment": {
+        "environmentId": (STR, True),
+        "resources": (ARR, True),
+    },
+    "pluginRuntime/inventory": {
+        "sessionId": (STR, False),
+    },
+    "pluginRuntime/define": {
+        "sessionId": (STR, True),
+        "name": (STR, True),
+        "purpose": (STR, True),
+        "module": (STR, True),
+        "provides": (ARR, False),
+    },
+    "pluginRuntime/undefine": {
+        "pluginId": (STR, True),
+    },
+    "pluginRuntime/activate": {
+        "sessionId": (STR, True),
+        "pluginId": (STR, True),
+        "packageId": (STR, False),
+        "mode": (STR, False),
+    },
+    "pluginRuntime/deactivate": {
+        "runId": (STR, True),
+    },
+    "pluginRuntime/invoke": {
+        "runId": (STR, False),
+        "generation": (INT, False),
+        "pluginId": (STR, False),
+        "sessionId": (STR, False),
+        "operationId": (STR, True),
+        "input": (OBJ, False),
+    },
+    "pluginRuntime/status": {
+        "runId": (STR, False),
+        "pluginId": (STR, False),
+    },
+}
+
+for _typert_endpoint in _TYPERT_REQUEST_BODY:
+    _SPECS[_typert_endpoint] = dict(_TYPERT_REQUEST_WIRE)
+
+
+def wrap_typert_request(body: dict | None = None) -> dict:
+    """构造 typert 单参 `request` 的 wire args（官方面 / E2E 用）。"""
+    return {"request": dict(body or {})}
+
+
+def _coerce_typert_wire_args(endpoint: str, args: dict) -> dict:
+    """官方面只发 `{request: …}`；单测 dispatch 可直传内层 dict，入口折成 wire 形。"""
+    if endpoint not in _TYPERT_REQUEST_BODY:
+        return args
+    if set(args) == {"request"}:
+        return args
+    inner_keys = set(_TYPERT_REQUEST_BODY[endpoint])
+    if set(args).issubset(inner_keys):
+        return {"request": args}
+    return args
+
+
+def normalize_typert_request_args(endpoint: str, args: dict) -> dict:
+    """把 typert `{request: …}` 折成 handler 内层 dict；已折过则幂等。"""
+    endpoint = canonical_endpoint(endpoint)
+    if endpoint not in _TYPERT_REQUEST_BODY:
+        return args
+    args = _coerce_typert_wire_args(endpoint, args)
+    if set(args) != {"request"}:
+        raise BoundaryReject(
+            "gateway/arguments-invalid",
+            'args fields do not match the descriptor: expected exactly "request"',
+            {"endpoint": endpoint})
+    request = args["request"]
+    if not isinstance(request, dict):
+        raise BoundaryReject(
+            "gateway/input-invalid",
+            'wire field "request" failed boundary validation',
+            {"endpoint": endpoint, "field": "request"})
+    return dict(request)
+
 
 def _check(kind: str, value: Any) -> bool:
     if kind == STR:
@@ -692,18 +834,33 @@ def canonical_endpoint(method: str) -> str:
     return method.replace(".", "/", 1)
 
 
-def validate_args(endpoint: str, args: Any) -> None:
-    """校验方法级 args（已由调用方保证是 dict）。不通过抛 BoundaryReject。
-
-    @param endpoint - `<namespace>/<method>`（如 `session.prompt`），用于详情与消息。
-    """
-    spec = _SPECS.get(endpoint)
-    if spec is None:
+def _validate_plugin_runtime_invoke_request(endpoint: str, request: dict) -> None:
+    """`invoke`：classic runId 路径或 lazy 的 pluginId+sessionId 路径。"""
+    run_id = request.get("runId")
+    has_run = isinstance(run_id, str) and run_id != ""
+    plugin_id = request.get("pluginId")
+    session_id = request.get("sessionId")
+    has_lazy = (
+        isinstance(plugin_id, str) and plugin_id != ""
+        and isinstance(session_id, str) and session_id != ""
+    )
+    if has_run:
+        generation = request.get("generation")
+        if not isinstance(generation, int) or isinstance(generation, bool):
+            raise BoundaryReject(
+                "gateway/arguments-invalid",
+                'args fields do not match the descriptor: missing "generation"',
+                {"endpoint": endpoint})
         return
-    if not isinstance(args, dict):
-        raise BoundaryReject(
-            "gateway/arguments-invalid", "args must be a plain object",
-            {"endpoint": endpoint})
+    if has_lazy:
+        return
+    raise BoundaryReject(
+        "gateway/arguments-invalid",
+        'args fields do not match the descriptor: missing "runId" or ("pluginId" and "sessionId")',
+        {"endpoint": endpoint})
+
+
+def _validate_field_spec(endpoint: str, args: dict, spec: dict[str, tuple[str, bool]]) -> None:
     extra = [key for key in args if key not in spec]
     missing = [key for key, (_, required) in spec.items()
                if required and key not in args]
@@ -717,14 +874,62 @@ def validate_args(endpoint: str, args: Any) -> None:
             "gateway/arguments-invalid",
             f"args fields do not match the descriptor: {'; '.join(clauses)}",
             {"endpoint": endpoint})
-    for key, (kind, _) in spec.items():
+    for key, (kind, required) in spec.items():
         if key not in args:
+            continue
+        if args[key] is None and not required:
             continue
         if not _check(kind, args[key]):
             raise BoundaryReject(
                 "gateway/input-invalid",
                 f'wire field "{key}" failed boundary validation',
                 {"endpoint": endpoint, "field": key})
+
+
+def validate_args(endpoint: str, args: Any) -> None:
+    """校验方法级 args（已由调用方保证是 dict）。不通过抛 BoundaryReject。
+
+    @param endpoint - `<namespace>/<method>`（如 `session.prompt`），用于详情与消息。
+    """
+    endpoint = canonical_endpoint(endpoint)
+    spec = _SPECS.get(endpoint)
+    if spec is None:
+        return
+    if not isinstance(args, dict):
+        raise BoundaryReject(
+            "gateway/arguments-invalid", "args must be a plain object",
+            {"endpoint": endpoint})
+    if endpoint in _TYPERT_REQUEST_BODY:
+        args = _coerce_typert_wire_args(endpoint, args)
+    inner_body = _TYPERT_REQUEST_BODY.get(endpoint)
+    if inner_body is not None:
+        if set(args) != {"request"}:
+            extra = [key for key in args if key != "request"]
+            missing = [] if "request" in args else ["request"]
+            clauses = []
+            if missing:
+                clauses.append("missing " + ", ".join(json.dumps(key) for key in missing))
+            if extra:
+                clauses.append("unexpected " + ", ".join(json.dumps(str(key)) for key in extra))
+            if not clauses and "request" not in args:
+                clauses.append('missing "request"')
+            raise BoundaryReject(
+                "gateway/arguments-invalid",
+                f"args fields do not match the descriptor: {'; '.join(clauses)}",
+                {"endpoint": endpoint})
+        request = args["request"]
+        if not isinstance(request, dict):
+            raise BoundaryReject(
+                "gateway/input-invalid",
+                'wire field "request" failed boundary validation',
+                {"endpoint": endpoint, "field": "request"})
+        _validate_field_spec(endpoint, request, inner_body)
+        if endpoint == "pluginRuntime/invoke":
+            _validate_plugin_runtime_invoke_request(endpoint, request)
+        return
+    _validate_field_spec(endpoint, args, spec)
+    if endpoint == "pluginRuntime/invoke":
+        _validate_plugin_runtime_invoke_request(endpoint, args)
 
 
 def boundary_error_message(endpoint: str, message: str) -> str:

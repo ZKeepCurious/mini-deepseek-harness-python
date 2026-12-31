@@ -1202,9 +1202,10 @@ class TestSessionAttachment(WebApiTest):
         self._prompt_image_and_settle(session_id)
         user = next(ev for ev in self.api.store.get(session_id).events
                     if ev["type"] == "user/message")
-        attachment_id = user["data"]["content"][0]["attachment"]["attachmentId"]
+        ref = dict(user["data"]["content"][0]["attachment"])
+        attachment_id = ref["attachmentId"]
         value = self._value(self.api.dispatch("session.attachment", "rid", {
-            "sessionId": session_id, "attachmentId": attachment_id}))
+            "sessionId": session_id, "attachment": ref}))
         self.assertEqual(value["attachment"]["attachmentId"], attachment_id)
         payload = base64.b64decode(value["data"])
         self.assertGreater(len(payload), 0)
@@ -1212,13 +1213,15 @@ class TestSessionAttachment(WebApiTest):
     def test_attachment_not_referenced(self):
         session_id = self._value(self._create())["sessionId"]
         error = self._error(self.api.dispatch("session.attachment", "rid", {
-            "sessionId": session_id, "attachmentId": "att-nope"}))
+            "sessionId": session_id,
+            "attachment": {"attachmentId": "att-nope"}}))
         self.assertEqual(error["code"], "session/attachment-invalid")
         self.assertEqual(error["details"], {"reason": "ATTACHMENT_NOT_REFERENCED"})
 
     def test_attachment_unknown_session(self):
         error = self._error(self.api.dispatch("session.attachment", "rid", {
-            "sessionId": "session-nope", "attachmentId": "att-1"}))
+            "sessionId": "session-nope",
+            "attachment": {"attachmentId": "att-1"}}))
         self.assertEqual(error["code"], "session/not-found")
 
     def _upload_encoded(self, session_id, data=b"hello file\n", name="note.txt"):
@@ -1280,7 +1283,10 @@ class TestAttachmentUnavailable(WebApiTest):
             "source": {"kind": "user"},
         }, surfaceOp="append")
         error = self._error(self.api.dispatch("session.attachment", "rid", {
-            "sessionId": session_id, "attachmentId": "att-1"}))
+            "sessionId": session_id,
+            "attachment": {
+                "attachmentId": "att-1", "mediaType": "image/png",
+                "bytes": 4, "width": 1, "height": 1}}))
         self.assertEqual(error["code"], "session/attachment-invalid")
         self.assertEqual(error["details"], {"reason": "ATTACHMENT_UNAVAILABLE"})
 
@@ -1332,7 +1338,15 @@ class TestArgsBoundary(WebApiTest):
         self.assertIn('missing "query"', error["message"])
         self.assertEqual(error["details"], {"endpoint": "session/search"})
 
-        error = self._error(self.api.dispatch("session.state", "rid", {}))
+        error = self._error(self.api.dispatch("session.search", "rid", {"bogus": 1}))
+        self.assertEqual(error["code"], "gateway/arguments-invalid")
+        self.assertIn('missing "request"', error["message"])
+
+        error = self._error(self.api.dispatch("session.search", "rid", {"request": {}}))
+        self.assertEqual(error["code"], "gateway/arguments-invalid")
+        self.assertIn('missing "query"', error["message"])
+
+        error = self._error(self.api.dispatch("session.state", "rid", {"request": {}}))
         self.assertEqual(error["code"], "gateway/arguments-invalid")
         self.assertIn('missing "sessionId"', error["message"])
 
@@ -1345,25 +1359,25 @@ class TestArgsBoundary(WebApiTest):
 
     def test_unexpected_fields_arguments_invalid(self):
         error = self._error(self.api.dispatch("session.cancel", "rid", {
-            "sessionId": "x", "requestId": "req-1"}))
+            "request": {"sessionId": "x", "requestId": "req-1"}}))
         self.assertEqual(error["code"], "gateway/arguments-invalid")
         self.assertIn('unexpected "requestId"', error["message"])
 
     def test_missing_and_unexpected_clauses(self):
         error = self._error(self.api.dispatch("session.prompt", "rid", {
-            "mode": "queue", "bogus": 1}))
+            "request": {"mode": "queue", "bogus": 1}}))
         self.assertEqual(error["code"], "gateway/arguments-invalid")
         self.assertIn('missing "requestId"', error["message"])
         self.assertIn('unexpected "bogus"', error["message"])
 
     def test_field_type_input_invalid(self):
-        error = self._error(self.api.dispatch("session.search", "rid", {"query": 5}))
+        error = self._error(self.api.dispatch("session.search", "rid", {"request": {"query": 5}}))
         self.assertEqual(error["code"], "gateway/input-invalid")
         self.assertIn('wire field "query" failed boundary validation', error["message"])
         self.assertEqual(error["details"],
                          {"endpoint": "session/search", "field": "query"})
 
-        error = self._error(self.api.dispatch("session.cancel", "rid", {"sessionId": 5}))
+        error = self._error(self.api.dispatch("session.cancel", "rid", {"request": {"sessionId": 5}}))
         self.assertEqual(error["code"], "gateway/input-invalid")
 
     def test_int_kind_rejects_bool(self):
@@ -1378,7 +1392,7 @@ class TestArgsBoundary(WebApiTest):
     def test_boundary_precedes_business_semantics(self):
         # 越界（多键）在业务语义之前拒绝：workspaceId+cwd 互斥被 unexpected 键先命中
         error = self._error(self.api.dispatch("session.create", "rid", {
-            "workspaceId": "w", "cwd": CWD, "bogus": True}))
+            "request": {"workspaceId": "w", "cwd": CWD, "bogus": True}}))
         self.assertEqual(error["code"], "gateway/arguments-invalid")
         self.assertIn('unexpected "bogus"', error["message"])
 

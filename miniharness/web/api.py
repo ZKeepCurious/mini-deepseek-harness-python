@@ -64,6 +64,7 @@ from .args import (
     BoundaryReject,
     boundary_error_message,
     canonical_endpoint,
+    normalize_typert_request_args,
     validate_args,
 )
 from .envelope import RPC_ERROR_CODES, rpc_error, rpc_result_ok
@@ -713,6 +714,25 @@ class WebApi:
         "pluginManager/removeBundle": "plugin_manager_remove_bundle",
         "pluginManager/setBundleEnabled": "plugin_manager_set_bundle_enabled",
         "pluginManager/updateBundle": "plugin_manager_update_bundle",
+        "pluginRuntime/inventory": "plugin_runtime_inventory",
+        "pluginRuntime/define": "plugin_runtime_define",
+        "pluginRuntime/undefine": "plugin_runtime_undefine",
+        "pluginRuntime/activate": "plugin_runtime_activate",
+        "pluginRuntime/deactivate": "plugin_runtime_deactivate",
+        "pluginRuntime/invoke": "plugin_runtime_invoke",
+        "pluginRuntime/status": "plugin_runtime_status",
+        "dynamicCordisRunner/inventory": "dynamic_cordis_runner_inventory",
+        "dynamicCordisRunner/runHostHalf": "dynamic_cordis_runner_run_host_half",
+        "dynamicCordisRunner/getClientCode": "dynamic_cordis_runner_get_client_code",
+        "dynamicCordisRunner/invoke": "dynamic_cordis_runner_invoke",
+        "dynamicCordisRunner/stopFromPanel": "dynamic_cordis_runner_stop_from_panel",
+        "dynamicCordisRunner/undefineFromPanel": "dynamic_cordis_runner_undefine_from_panel",
+        "dynamicCordisRunner/syncInspectManifest": "dynamic_cordis_runner_sync_inspect_manifest",
+        "dynamicCordisRunner/resolveInspectQuery": "dynamic_cordis_runner_resolve_inspect_query",
+        "dynamicCordisRunner/resolveRequestRun": "dynamic_cordis_runner_resolve_request_run",
+        "dynamicCordisRunner/settleUserRun": "dynamic_cordis_runner_settle_user_run",
+        "dynamicCordisRunner/reportRenderFailure": "dynamic_cordis_runner_report_render_failure",
+        "dynamicCordisRunner/reportClientGuardFailure": "dynamic_cordis_runner_report_client_guard_failure",
         "remoteConnection/status": "remote_connection_status",
         "remoteConnection/create": "remote_connection_create",
         "remoteConnection/loginUrl": "remote_connection_login_url",
@@ -842,6 +862,7 @@ class WebApi:
         principal = normalize_principal(principal)
         try:
             validate_args(endpoint, payload)
+            payload = normalize_typert_request_args(endpoint, payload)
             gate_remote_access(self.ctx, principal, endpoint, payload)
             with gateway_invocation(endpoint, principal, payload):
                 value = getattr(self, handler)(payload)
@@ -1063,6 +1084,203 @@ class WebApi:
         }
         return self._plugin_manager().update_bundle(
             payload["name"], payload["version"], options or None)
+
+    def _plugin_runtime(self):
+        from ..extensions.plugin_runtime import PluginRuntimeFault
+
+        service = self.ctx.get("pluginRuntime")
+        if service is None:
+            raise _Reject("gateway/invocation-unavailable",
+                          "plugin runtime is not installed", {})
+        return service, PluginRuntimeFault
+
+    def plugin_runtime_inventory(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        session_id = payload.get("sessionId")
+        try:
+            return service.inventory(
+                session_id if isinstance(session_id, str) else None)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def plugin_runtime_define(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        try:
+            return service.define(payload)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def plugin_runtime_undefine(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        try:
+            return service.undefine(payload)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def plugin_runtime_activate(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        try:
+            return service.activate(payload)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def plugin_runtime_deactivate(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        try:
+            return service.deactivate(payload)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def plugin_runtime_invoke(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        try:
+            return service.invoke(payload)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def plugin_runtime_status(self, payload: dict) -> dict:
+        service, fault = self._plugin_runtime()
+        try:
+            return service.status(payload)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def _dynamic_cordis_runner(self):
+        from ..extensions.dynamic_cordis_runner_shim import DynamicCordisRunnerShim
+        from ..extensions.plugin_runtime import PluginRuntimeFault
+
+        service = self.ctx.get("dynamicCordisRunner")
+        if service is None:
+            raise _Reject("gateway/invocation-unavailable",
+                          "dynamic Cordis runner is not installed", {})
+        return service, PluginRuntimeFault
+
+    def _session_id_for_agent_wire(self, payload: dict) -> str:
+        agent = self.resolve_terminal_agent(payload.get("agentId"))
+        return agent.session.session_id
+
+    def dynamic_cordis_runner_inventory(self, payload: dict) -> list:
+        service, fault = self._dynamic_cordis_runner()
+        try:
+            return service.inventory()
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_run_host_half(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.run_host_half(
+                session_id,
+                payload["pluginId"],
+                payload.get("packageId"),
+                payload.get("mode", "run"),
+                payload.get("requestId"),
+                bool(payload.get("approveFutureVersions", False)),
+            )
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_get_client_code(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.get_client_code(
+                session_id, payload["pluginId"], payload["pluginRunId"])
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_invoke(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        try:
+            return service.invoke(
+                payload["pluginId"],
+                payload["pluginRunId"],
+                payload["method"],
+                payload.get("args"),
+            )
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_stop_from_panel(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.stop_from_panel(session_id, payload["pluginId"])
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_undefine_from_panel(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.undefine_from_panel(session_id, payload["pluginId"])
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_sync_inspect_manifest(self, payload: dict) -> None:
+        service, fault = self._dynamic_cordis_runner()
+        providers = payload.get("providers")
+        if not isinstance(providers, list):
+            providers = []
+        try:
+            return service.sync_inspect_manifest(providers)
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_resolve_inspect_query(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        try:
+            return service.resolve_inspect_query(
+                payload["agentId"],
+                payload["requestId"],
+                payload["resolution"],
+            )
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_resolve_request_run(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        try:
+            return service.resolve_request_run(
+                payload["requestId"], payload["resolution"])
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_settle_user_run(self, payload: dict) -> dict:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.settle_user_run(
+                session_id, payload["pluginId"], payload["resolution"])
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_report_render_failure(self, payload: dict) -> None:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.report_render_failure(
+                session_id,
+                payload["pluginId"],
+                payload["pluginRunId"],
+                payload["failure"],
+            )
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
+
+    def dynamic_cordis_runner_report_client_guard_failure(self, payload: dict) -> None:
+        service, fault = self._dynamic_cordis_runner()
+        session_id = self._session_id_for_agent_wire(payload)
+        try:
+            return service.report_client_guard_failure(
+                session_id,
+                payload["pluginId"],
+                payload["pluginRunId"],
+                payload["failure"],
+            )
+        except fault as error:
+            raise _Reject(error.code, str(error), error.details) from error
 
     def _remote_connection(self):
         service = self.ctx.get("remoteConnection")
@@ -2808,7 +3026,11 @@ class WebApi:
 
     def attachment(self, payload: dict) -> dict:
         session_id = _require_id(payload, "sessionId")
-        attachment_id = _require_id(payload, "attachmentId")
+        attachment = payload["attachment"]
+        if not isinstance(attachment, dict):
+            raise _Reject(
+                "gateway/bad-request", "attachment must be an object", {})
+        attachment_id = _require_id(attachment, "attachmentId")
         session = self.store.get(session_id)
         if session is None:
             raise _Reject("session/not-found", f'session "{session_id}" not found',

@@ -437,6 +437,19 @@ class ImportDirectionTest(unittest.TestCase):
                     # §5 显式例外（单方向）：mcpManager/previewImport 在 WebApi 边界调用
                     # import_config 纯解析；mcp 不得反向 import web
                     continue
+                if (module_name in (
+                        "miniharness.cli.plugins.plugin_runtime",
+                        "miniharness.web.api",
+                ) and dst in (
+                        "miniharness.extensions.plugin_runtime",
+                        "miniharness.extensions.dynamic_cordis_runner_shim",
+                )):
+                    # §5 显式例外（单方向）：web 组合条目 / WebApi handler 边界装配 SPR + S1 shim
+                    continue
+                if (module_name == "miniharness.web.launcher"
+                        and dst_unit == "workspace_controller"):
+                    # §5 显式例外（单方向）：ensure_web_profile_services 幂等续装工作区面
+                    continue
                 if src_unit == "schedule" and dst_unit == "workspace":
                     # §5 显式例外（单方向）：到期投递解析工作区路径/归属（上游 schedule→workspace）；
                     # workspace 不得反向 import schedule
