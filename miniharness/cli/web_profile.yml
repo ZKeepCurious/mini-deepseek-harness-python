@@ -102,3 +102,7 @@ plugins:
     config:
       indexes: []
       registryProbeEnabled: true
+  - id: plugin-runtime
+    module: miniharness.cli.plugins.plugin_runtime
+    config:
+      approval: ask

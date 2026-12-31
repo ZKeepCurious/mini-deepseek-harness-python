@@ -76,7 +76,31 @@ def load_plugin_manifest(directory: str) -> dict:
     description = raw.get("description")
     if isinstance(description, str) and description.strip():
         manifest["description"] = description.strip()
+    runtime = raw.get("runtime")
+    if isinstance(runtime, dict):
+        manifest["runtime"] = dict(runtime)
+    provides = raw.get("provides")
+    if isinstance(provides, list):
+        manifest["provides"] = [item for item in provides if isinstance(item, str) and item]
     return manifest
+
+
+def parse_runtime_policy(manifest: dict) -> dict[str, str]:
+    """SPR 三轴默认值（design-server-plugin-runtime §6.2）。"""
+    runtime = manifest.get("runtime")
+    if not isinstance(runtime, dict):
+        runtime = {}
+    anchor = runtime.get("anchor", "process")
+    visibility = runtime.get("visibility", "operator")
+    residency = runtime.get("residency", "lazy")
+    if anchor not in ("process", "session"):
+        raise ValueError(f"runtime.anchor must be process|session, got {anchor!r}")
+    if visibility not in ("operator", "session"):
+        raise ValueError(f"runtime.visibility must be operator|session, got {visibility!r}")
+    if residency not in ("eager", "lazy", "on-demand"):
+        raise ValueError(
+            f"runtime.residency must be eager|lazy|on-demand, got {residency!r}")
+    return {"anchor": anchor, "visibility": visibility, "residency": residency}
 
 
 def inspect_spec(spec: str, *, installed_ids: set[str] | None = None) -> dict:
