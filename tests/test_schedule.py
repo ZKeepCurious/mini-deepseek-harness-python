@@ -486,6 +486,9 @@ class ServiceHarness(unittest.TestCase):
         install_agents(self.ctx)
         install_storage(self.ctx, os.path.join(self.tmp.name, "storage"))
         self.ctx.on("session/flush", lambda payload: None)
+        # 须在 agent.publish() 之前挂载：install_tool_schedule 订阅 agent/created。
+        self.service = install_schedule(self.ctx)
+        install_tool_schedule(self.ctx, self.service)
         self.reg = ToolRegistry(self.ctx)
         self.agent = AgentLoop(
             Session("root"), FakeLlmAdapter(final_text="ok"), self.reg, self.ctx,
@@ -499,9 +502,6 @@ class ServiceHarness(unittest.TestCase):
             return original(message, source)
 
         self.agent.followup = recording
-        self.service = install_schedule(self.ctx)
-        # 工具与服务已拆分（对齐上游 dsh-schedule / dsh-tool-schedule 两包）
-        install_tool_schedule(self.ctx, self.service)
         self.changed = []
         self.ctx.on("schedule/changed", lambda *_args: self.changed.append(1))
 
@@ -588,7 +588,8 @@ class ServiceTest(ServiceHarness):
 
 class ToolsTest(ServiceHarness):
     def _call(self, name, args):
-        return self.agent.tools.resolve(name).execute(args, ToolExec(agent=self.agent))
+        tool = self.agent.tools.resolve(name, self.agent.ctx)
+        return tool.execute(args, ToolExec(agent=self.agent))
 
     def test_create_list_delete(self):
         async def run():
@@ -639,7 +640,7 @@ class ToolsTest(ServiceHarness):
             created = await self._call("schedule_create",
                                        {"prompt": "hello world", "title": "t",
                                         "after_seconds": 60})
-            tool = self.agent.tools.resolve("schedule_create")
+            tool = self.agent.tools.resolve("schedule_create", self.agent.ctx)
             rendered = call_render(tool, {"prompt": "x", "title": "t",
                                           "after_seconds": 60}, created)
             self.assertIn('"prompt":"hello world"', rendered[0]["text"])
@@ -691,7 +692,8 @@ class SubagentRefusalTest(ServiceHarness):
 
 class ToolSubagentRefusalTest(ServiceHarness):
     def _call(self, name, args):
-        return self.agent.tools.resolve(name).execute(args, ToolExec(agent=self.agent))
+        tool = self.agent.tools.resolve(name, self.agent.ctx)
+        return tool.execute(args, ToolExec(agent=self.agent))
 
     def test_all_tools_refuse_subagent_caller_before_validation(self):
         self.agent.session.meta["delegationDepth"] = 1
@@ -711,7 +713,7 @@ class ToolSubagentRefusalTest(ServiceHarness):
         asyncio.run(run())
 
     def test_error_schema_lists_subagent_session(self):
-        tool = self.agent.tools.resolve("schedule_create")
+        tool = self.agent.tools.resolve("schedule_create", self.agent.ctx)
         codes = [branch["properties"]["code"].get("const")
                  for branch in tool.output["schema"]["oneOf"]
                  if "code" in branch.get("properties", {})]

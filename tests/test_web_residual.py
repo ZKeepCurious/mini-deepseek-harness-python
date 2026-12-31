@@ -386,6 +386,41 @@ class WebResidualTest(unittest.TestCase):
             response = api.dispatch(method, "x", payload)
             self.assertEqual(self._error(response)["code"], "gateway/invocation-unavailable")
 
+    def test_session_create_accepts_typert_request_wrapper(self):
+        created = self._value(self.api.dispatch(
+            "session/create", "s1",
+            {"request": {"cwd": self.work}}))
+        self.assertTrue(created["sessionId"].startswith("session-"))
+
+    def test_session_prompt_accepts_typert_request_wrapper(self):
+        session_id = self._value(self.api.dispatch(
+            "session/create", "s1",
+            {"request": {"cwd": self.work}}))["sessionId"]
+        accepted = self._value(self.api.dispatch(
+            "session/prompt", "p1",
+            {"request": {
+                "requestId": "req-official-wire",
+                "sessionId": session_id,
+                "mode": "queue",
+                "content": [{"type": "text", "text": "hi"}],
+            }}))
+        self.assertEqual(accepted, {"accepted": True})
+
+    def test_ensure_web_profile_services_mounts_workspace_remote(self):
+        from miniharness.web.launcher import ensure_web_profile_services
+
+        bare = Context(name="bare-ensure")
+        self.addCleanup(bare.dispose)
+        ensure_web_profile_services(bare, home=self._tmp.name)
+        api = WebApi(bare, FakeLlmAdapter())
+        created = self._value(api.dispatch("workspace/create", "w0", {"path": self.work}))
+        self.assertTrue(created["created"])
+        workspace_id = created["workspace"]["workspaceId"]
+        session = self._value(api.dispatch(
+            "session.create", "s0", {"workspaceId": workspace_id}))
+        workspace = bare.get("workspaces").get(workspace_id)
+        self.assertIn(session["sessionId"], workspace.sessionIds)
+
 
 class DirectoryPickerTest(unittest.TestCase):
     """`directoryPicker/*` browse 载体（workspace-controller）。"""
@@ -425,6 +460,11 @@ class DirectoryPickerTest(unittest.TestCase):
             self._error(self.api.dispatch(
                 "directoryPicker/list", "d2", {"path": "relative"}))["code"],
             "directory-picker/unreadable")
+
+    def test_list_accepts_null_optional_path(self):
+        value = self._value(self.api.dispatch(
+            "directoryPicker/list", "d2n", {"path": None}))
+        self.assertEqual(value["path"], os.path.expanduser("~"))
 
     def test_create_directory_and_conflict(self):
         created = self._value(self.api.dispatch(

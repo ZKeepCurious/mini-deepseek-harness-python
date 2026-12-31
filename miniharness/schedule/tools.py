@@ -438,7 +438,7 @@ def register_schedule_tools(service: Any, agent: Any) -> Any:
             present_call=lambda args: _present("Update reminder", "other", args.get("id")),
         ),
     ]
-    disposers = [reg.register(tool) for tool in tools]
+    disposers = [reg.register(tool, scope=agent.ctx) for tool in tools]
 
     def disposer() -> None:
         for dispose in reversed(disposers):

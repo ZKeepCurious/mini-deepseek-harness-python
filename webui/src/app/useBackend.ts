@@ -532,7 +532,6 @@ export function useBackend(): UseBackend {
         scheduleMuxReconnect();
       },
     });
-    mux.connect();
     muxRef.current = mux;
 
     const events = new RemoteEventClient({
@@ -627,19 +626,7 @@ export function useBackend(): UseBackend {
     });
 
     eventsRef.current = events;
-    wireEventsStream(mux, events);
-    attachControl();
-    attachWorkspaces();
-
-    (async () => {
-      try {
-        const list = await rpc<{ items: SessionSummary[] }>("session/list", {});
-        setSessions(list.items ?? []);
-        setConnected(true);
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    })();
+    mux.connect();
 
     return () => {
       if (reconnectTimerRef.current !== null) {

@@ -17,6 +17,7 @@ import {
 } from "../wire/pluginMarket";
 import { previewMcpImport, type McpImportPreview } from "../wire/mcp";
 import { SettingsNamespaceForm } from "./SettingsNamespaceForm";
+import { PluginRuntimeDebug } from "./PluginRuntimeDebug";
 
 interface Props {
   settings: UseSettings;
@@ -295,6 +296,8 @@ export function SettingsPlugins({ settings }: Props) {
           );
         })}
       </section>
+
+      <PluginRuntimeDebug />
 
       <section className="settings-plugins-mcp">
         <h3>MCP 导入预览</h3>

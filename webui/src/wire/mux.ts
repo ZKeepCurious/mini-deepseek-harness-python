@@ -28,6 +28,7 @@ export type MuxEnd = { type: "end"; streamId: string };
 
 export type MuxServerFrame = MuxItem | MuxError | MuxEnd;
 
+const WS_CONNECTING = 0;
 const WS_OPEN = 1;
 
 export interface MuxClientOptions {
@@ -75,6 +76,8 @@ export class RemoteMuxConnection {
   private onClose?: () => void;
   private onError?: (ev: Event) => void;
   private disposed = false;
+  /** Frames sent while the socket is still CONNECTING (child hooks may open streams before onOpen). */
+  private outboundQueue: MuxClientFrame[] = [];
 
   constructor(opts: MuxClientOptions) {
     this.url = opts.url;
@@ -96,6 +99,7 @@ export class RemoteMuxConnection {
 
     ws.onopen = () => {
       if (this.disposed) return;
+      this.flushOutbound();
       this.onOpen?.();
     };
     ws.onmessage = (ev: MessageEvent) => {
@@ -116,6 +120,7 @@ export class RemoteMuxConnection {
     };
     ws.onclose = () => {
       if (this.disposed) return;
+      this.outboundQueue = [];
       this.failAll(new Error("remote.mux: socket closed"));
       this.ws = null;
       this.onClose?.();
@@ -214,11 +219,30 @@ export class RemoteMuxConnection {
     };
   }
 
-  private send(frame: MuxClientFrame): void {
-    if (!this.ws || this.ws.readyState !== WS_OPEN) {
-      throw new Error("remote.mux: socket not open");
+  private flushOutbound(): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WS_OPEN) return;
+    const queued = this.outboundQueue;
+    this.outboundQueue = [];
+    for (const frame of queued) {
+      ws.send(JSON.stringify(frame));
     }
-    this.ws.send(JSON.stringify(frame));
+  }
+
+  private send(frame: MuxClientFrame): void {
+    if (this.disposed) {
+      throw new Error("remote.mux: connection disposed");
+    }
+    const ws = this.ws;
+    if (ws && ws.readyState === WS_OPEN) {
+      ws.send(JSON.stringify(frame));
+      return;
+    }
+    if (ws && ws.readyState === WS_CONNECTING) {
+      this.outboundQueue.push(frame);
+      return;
+    }
+    throw new Error("remote.mux: socket not open");
   }
 
   private cancel(streamId: string): void {
@@ -237,6 +261,7 @@ export class RemoteMuxConnection {
 
   disconnect(): void {
     this.disposed = true;
+    this.outboundQueue = [];
     this.failAll(new Error("remote.mux: connection disposed"));
     this.pending.clear();
     try {

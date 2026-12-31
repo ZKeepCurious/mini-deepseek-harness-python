@@ -35,9 +35,17 @@ class WebLauncherTest(unittest.TestCase):
                 os.environ["MINIHARNESS_WEB_TOKEN"] = token
 
     def test_resolve_default_loopback(self):
-        host, port = resolve_web_bind()
-        self.assertEqual(host, "127.0.0.1")
-        self.assertEqual(port, 0)
+        saved_port = os.environ.pop("MINIHARNESS_WEB_PORT", None)
+        saved_host = os.environ.pop("MINIHARNESS_WEB_HOST", None)
+        try:
+            host, port = resolve_web_bind()
+            self.assertEqual(host, "127.0.0.1")
+            self.assertEqual(port, 0)
+        finally:
+            if saved_port is not None:
+                os.environ["MINIHARNESS_WEB_PORT"] = saved_port
+            if saved_host is not None:
+                os.environ["MINIHARNESS_WEB_HOST"] = saved_host
 
     def test_assemble_web_api(self):
         ctx = Context(name="launcher-assemble")

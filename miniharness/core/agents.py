@@ -244,7 +244,9 @@ class AgentRegistry(Service):
         except Exception as error:
             logger = getattr(self.ctx, "logger", None)
             if logger is not None and hasattr(logger, "warn"):
-                logger.warn(f"agent {payload.get('agent', {}).get('id')}: {event} dispatch threw: {error}")
+                agent_obj = payload.get("agent")
+                agent_id = getattr(agent_obj, "id", None)
+                logger.warn(f"agent {agent_id}: {event} dispatch threw: {error}")
 
 
 def install_turn_archive_admission(ctx: Context, lookup: Any) -> None:

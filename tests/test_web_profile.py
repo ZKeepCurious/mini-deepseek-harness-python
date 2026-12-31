@@ -37,7 +37,7 @@ EXPECTED_ENTRY_IDS = [
     "usage-stats", "turn-outline", "command-feedback", "message-feedback",
     "approval", "permission-presets", "session-title",
     "session-title-first-prompt-llm", "deepseek-account",
-    "plugin-market",
+    "plugin-market", "plugin-runtime",
 ]
 
 

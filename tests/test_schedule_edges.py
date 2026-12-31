@@ -397,11 +397,13 @@ class ArchiveAdmissionTest(ServiceHarness):
 
 class ToolRuntimeEdgesTest(ServiceHarness):
     def _call(self, name, args):
-        return self.agent.tools.resolve(name).execute(args, ToolExec(agent=self.agent))
+        tool = self.agent.tools.resolve(name, self.agent.ctx)
+        return tool.execute(args, ToolExec(agent=self.agent))
 
     def test_agent_mismatch_internal_error(self):
         async def run():
-            value = await self.agent.tools.resolve("schedule_create").execute(
+            value = await self.agent.tools.resolve(
+                "schedule_create", self.agent.ctx).execute(
                 {"prompt": "p", "title": "t", "after_seconds": 1},
                 ToolExec(agent=None))
             self.assertEqual(value["code"], "internal_error")

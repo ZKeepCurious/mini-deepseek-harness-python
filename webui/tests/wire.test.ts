@@ -151,6 +151,23 @@ describe("RemoteMuxConnection", () => {
     FakeWebSocket.instances = [];
   });
 
+  it("queues open frames while the socket is still connecting", () => {
+    const conn = new RemoteMuxConnection({
+      url: "/api/remote.mux",
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+    });
+    conn.connect();
+    const sock = FakeWebSocket.instances[0];
+    const handle = conn.openStream("account/watch", { args: {} });
+    expect(sock.sent.length).toBe(0);
+    sock.open();
+    expect(sock.sent.length).toBe(1);
+    const parsed = JSON.parse(sock.sent[0]) as { type: string; streamId: string; endpoint: string };
+    expect(parsed.type).toBe("open");
+    expect(parsed.endpoint).toBe("account/watch");
+    expect(parsed.streamId).toBe(handle.streamId);
+  });
+
   it("opens a stream and resolves snapshot item", async () => {
     const conn = new RemoteMuxConnection({
       url: "/api/remote.mux",

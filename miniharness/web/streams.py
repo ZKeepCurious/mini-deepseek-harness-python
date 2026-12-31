@@ -54,6 +54,7 @@ from .args import (
     BoundaryReject,
     boundary_error_message,
     canonical_endpoint,
+    normalize_typert_request_args,
     validate_args,
 )
 from .events import RemoteEventRegistry, _signal_aborted
@@ -253,11 +254,12 @@ class GatewayStreams:
                 f"typert gateway: {endpoint}: requires exactly an args object")
         try:
             validate_args(endpoint, payload["args"])
+            stream_args = normalize_typert_request_args(endpoint, payload["args"])
         except BoundaryReject as error:
             raise RemoteStreamError(
                 error.code, boundary_error_message(endpoint, error.message)) from error
         try:
-            gate_remote_access(self.ctx, principal, endpoint, payload["args"])
+            gate_remote_access(self.ctx, principal, endpoint, stream_args)
         except Exception as error:
             code = getattr(error, "code", None)
             if code == "remote-access/denied":
@@ -265,16 +267,16 @@ class GatewayStreams:
             raise
         invocation = StreamInvocation(
             endpoint, uplink, signal, self._uplink_codecs.get(endpoint),
-            uplink_window, principal, payload["args"])
+            uplink_window, principal, stream_args)
         if kind == "follow":
-            return _with_uplink(self._follow(payload["args"], invocation), invocation)
+            return _with_uplink(self._follow(stream_args, invocation), invocation)
         if kind == "observe_event":
-            return _with_uplink(self._observe_event(payload["args"], invocation), invocation)
+            return _with_uplink(self._observe_event(stream_args, invocation), invocation)
         if kind == "observe_projections":
             return _with_uplink(
-                self._observe_projections(payload["args"], invocation), invocation)
+                self._observe_projections(stream_args, invocation), invocation)
         if kind == "observe_state":
-            return _with_uplink(self._observe_state(payload["args"], invocation), invocation)
+            return _with_uplink(self._observe_state(stream_args, invocation), invocation)
         if kind == "terminal_retain":
             return _with_uplink(
                 self._terminal_retain(payload["args"], invocation), invocation)
