@@ -87,6 +87,7 @@ nav:
       - 走查 T6 path 插件: guides/traces/web-plugin-path-install.md
       - 走查 T7 workflow 前台: guides/traces/workflow-foreground-run.md
       - 走查 T8 OTLP 出站: guides/traces/telemetry-otlp-egress.md
+      - 走查 T9 官方面 chrome: guides/traces/official-web-chrome.md
   - 全景定位: landscape.md
   - 架构与对齐: architecture.md
   - 接口契约参考: interface-wire.md

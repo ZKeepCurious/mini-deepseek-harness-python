@@ -20,7 +20,7 @@
 
 | 通道 | 载体 | 覆盖范围 | 载体状态码 |
 |---|---|---|---|
-| unary RPC | `POST /api/<endpoint>` | `WebApi.ROUTES` 全部 unary 端点（权威列表见 `miniharness/web/api.py` 的 `ROUTES` 字典；含 `session/*`、`pluginInventory`/`pluginManager`/`pluginMarket`/`pluginRegistryProbe`、`actionCards`、`mcpManager/previewImport`、`terminal`、`workspace`、`workspaceFiles`、`settings`、`credentials`、`schedule`、`account`、`agentPresets` 等各域）+ `$events/result` 特判 | 401* / 404 / 415 / 400 / 500 / 200 |
+| unary RPC | `POST /api/<endpoint>` | `WebApi.ROUTES` 全部 unary 端点（权威列表见 `miniharness/web/api.py` 的 `ROUTES` 字典；含 `session/*`、`pluginInventory`/`pluginManager`/`pluginMarket`/`pluginRegistryProbe`、`pluginRuntime/*`、`actionCards`、`mcpManager/previewImport`、`terminal`、`workspace`、`workspaceFiles`、`settings`、`credentials`、`schedule`、`account`、`agentPresets` 等各域）+ `$events/result` 特判 | 401* / 404 / 415 / 400 / 500 / 200 |
 | Remote 流 | `WS /api/remote.mux` | `GatewayStreams.stream_kinds` 全部 12 条流：`$events` + `session/follow`/`session/control` + `terminal/retain`/`terminal/attach` + `workspace/follow` + `workspaceFiles/changes` + `job/list`/`job/follow` + `account/watch`/`account/watchExpiry` + `userQuestions/attachWait` | HTTP 401*（升级拒绝）/ WS 关闭码 1003 / 1008 / 1011 |
 | 会话导出 | `GET /api/session.export` | 会话日志 zip 下载 | 401* / 200 / 400 / 404 / 501 / 500 |
 | 文件展示 | `GET`/`HEAD /api/file?path=` | 认证后的绝对路径有界读取（图片/文档） | 401* / 200 / 400 / 403 / 404 / 413 / 499 / 500 |
@@ -692,6 +692,30 @@ Host 插件管理面（上游 `packages/host/plugin-inventory` + `packages/boot/
 - `POST /api/session/uploadFileBinary`：查询 `mediaType` 走图片分支，否则文件流；成功
  `{receiptId, file|image}`。
 
+### 4.16 `pluginRuntime/*`（服务端插件运行时，SPR）
+
+Host 侧 **B 轨**（profile 已安装包）与 **C 轨**（进程内动态定义，默认关闭）的统一激活/调用面。上游 **`dynamicCordisRunner/*`** 由薄 shim 转发本域（`inventory`/`runHostHalf`/`invoke`/`stopFromPanel` 等 → `pluginRuntime`）；`getClientCode` 恒 `plugin-runtime/no-client-half`。官方面 boot 默认加载 `ui-cordis` / `cordis-client-runner`（可用 `MINIHARNESS_OFFICIAL_DSH_SKIP_CORDIS_RUNNER=1` 生成 manifest 时省略）。
+
+unary `POST /api/pluginRuntime/<method>`；`ctx.pluginRuntime` 未挂 → `gateway/invocation-unavailable`。Typert 单参 `request`（与 §4.1 族一致；`args.py` `_TYPERT_REQUEST_BODY`）。
+
+| method | args.request | 要点 |
+|---|---|---|
+| `inventory` | `{}` 或 `{ sessionId? }` | `rows[]`：`pluginId`、`packageId`、`kind`（`installed` \| `dynamic`）、`status`、`ownerScope`、`visibility`、`residency` |
+| `define` | `{ sessionId, name, purpose, module, provides? }` | C 轨登记；**生产** profile 未开 `MINIHARNESS_PLUGIN_RUNTIME_DEFINE=1` → `plugin-runtime/policy-denied`；`approval: ask` 时须 `approval/request` waterfall 放行（`allowed-once`） |
+| `undefine` | `{ pluginId }` | 须 run 已停止 |
+| `activate` | `{ sessionId, pluginId, packageId?, mode? }` | `{ runId, generation, surface }`；`surface.invoke.operations[]` 供 `invoke` |
+| `deactivate` | `{ runId }` | `{ status: 'stopped', runId }` |
+| `invoke` | `{ runId, generation, operationId, input? }` 或 **lazy** 时 `{ pluginId, sessionId, operationId, input?, generation? }`（省略 `runId` 则按 manifest `residency: lazy` 自动 `activate`） | `{ ok, value? }`；generation 不匹配 → `plugin-runtime/stale-generation`；`on-demand` / `eager` 须先 `activate` 或带 `runId` |
+| `status` | `{ runId? , pluginId? }` | run / 定义快照 |
+
+领域码（闭集）：`plugin-runtime/not-found`、`conflict`、`not-active`、`stale-generation`、`policy-denied`、`invalid-artifact`、`session-mismatch`。
+
+`plugin.yaml` 可选 `runtime.{anchor,visibility,residency}` 与 `provides[]`（三轴与清单解析见 `boot/plugin_install.parse_runtime_policy`）。path 安装仍走 `pluginManager/*`；SPR 不替代 enable/disable patch。
+
+前端：`webui/src/wire/pluginRuntime.ts` + 设置 → 插件页 **SPR 调试** 分区（inventory / activate / invoke）；官方面 dist 使用同一 wire，不经 `dynamicCordisRunner`。
+
+模型路径：`install_plugin_runtime` 同时装配 `ctx.cordisInspect` 与 **tool-cordis 族**（`cordis_inspect` + 遗留 `cordis_inspect_*`；`cordis_define` / `cordis_run` / `cordis_stop` / `cordis_undefine` → `pluginRuntime/*`，不直连 `extensions/dynamic.py`）。
+
 ## 5. `$events/result`（HTTP unary 特判端点，`web/server.py` + `web/events.py`）
 `POST /api/$events/result`，body 为 `client-request` 全形，`payload` 恰：
 
@@ -843,6 +867,7 @@ id → `$events` waterfall → 浏览器经 `$events/result` 结算。
 | `terminal.ts` | §4.5 终端 unary（`environment`/`shells`/`create`/`rename`/`close`/`list`）+ `retain`/`attach` 流 |
 | `types.ts` | §2 信封 + §3.1 附件描述符 + 事件/消息/会话类型（镜像 core 模型） |
 | `pluginManager.ts` | §4.15 `pluginManager/listPlugins|setPluginEnabled|inspect|installBundle|cancelInstall|waitForInstall|listBundles` |
+| `pluginRuntime.ts` | §4.16 `pluginRuntime/inventory|activate|deactivate|invoke`（typert `{request}`） |
 | `pluginMarket.ts` | §4.15 `pluginMarket/listIndexes|setIndexes|search` |
 | `mcp.ts` | §4.15 `mcpManager/previewImport` |
 | `actionCards.ts` | §4.15 `actionCards/act|describe` + 会话投影 `actionCards` |

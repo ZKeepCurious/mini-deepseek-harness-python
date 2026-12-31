@@ -76,7 +76,9 @@ python -m miniharness.demo                  # 端到端演示（假模型 + 工�
 | `MINIHARNESS_WEB_HOST` | `127.0.0.1` | `--profile web` 监听地址（`web/launcher.py`；`--host` CLI 参数优先） |
 | `MINIHARNESS_WEB_PORT` | `0`（OS 分配） | `--profile web` 监听端口（`--port` CLI 参数优先） |
 | `MINIHARNESS_WEB_TOKEN` | 空（无门） | 可选认证门：配置后 `/api/*` 全域强制、WS 升级拒绝写 HTTP 401；监听非回环具体地址无 token 启动即拒绝，通配地址（`0.0.0.0`/`::`）一律拒绝（web/auth.py、web/host.py，`docs/interface-wire.md` §1.1） |
-| `MINIHARNESS_WEBUI_DIST` | `web/static/`（教学 vanilla） | 静态服务前端根，指向 `webui/dist/` 即承载产品化前端（`web/frontend.py`） |
+| `MINIHARNESS_WEBUI_DIST` | `web/static/`（教学 vanilla） | 静态服务前端根；`webui/dist/` = 自研 React；上游 `deepseek-harness/apps/web/dist` = 官方 GUI（`web/frontend.py`） |
+| `MINIHARNESS_OFFICIAL_DSH_BOOT` | 见说明 | `1` 启用官方 boot 注入；未设时若存在 `.official-dsh/boot-manifest.json` 且 dist 为官方则自动开启（`web/official_web_defaults.py`） |
+| `MINIHARNESS_DSH_ROOT` / `MINIHARNESS_OFFICIAL_DSH_BOOT_MANIFEST` | 工作区旁路 `deepseek-harness` / mini `.official-dsh/boot-manifest.json` | 生成 manifest：`node scripts/compose_dsh_boot.mjs`（需上游 client `lib/client.js` 已 bundle） |
 | `MINIHARNESS_WEBUI_PROXY` | `http://127.0.0.1:8899` | 仅 webui 开发期：Vite dev server 的 `/api` 与 `/api/remote.mux` 代理目标（`webui/vite.config.ts`） |
 | `MINIHARNESS_MAX_STEPS` | `50` | Agent Loop 死循环守卫步数上限（第 4 章） |
 | `DEEPSEEK_API_KEY` | — | 真实 DeepSeek 适配器 / headless 凭据 |
