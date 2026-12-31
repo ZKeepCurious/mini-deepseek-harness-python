@@ -33,3 +33,6 @@ miniharness-demo-*/
 # MkDocs build output
 site/
 out/
+
+# 官方 DSH boot manifest（`scripts/compose_dsh_boot.mjs` 生成）
+.official-dsh/

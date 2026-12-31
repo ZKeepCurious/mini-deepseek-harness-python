@@ -55,7 +55,8 @@ from .envelope import (
     rpc_result_error,
     rpc_result_ok,
 )
-from .frontend import DIST_INDEX, DIST_ROOT, serve_static
+from .dsh_plugins import serve_plugins
+from .frontend import DIST_INDEX, resolve_dist_root, serve_static
 from .media import MEDIA_FILE_PATH, handle_file_request
 from .mux import RemoteStreamMuxConnection
 from .uplink import DEFAULT_STREAM_INBOX_BYTES
@@ -272,7 +273,12 @@ def create_app(api: WebApi, gateway: GatewayStreams | None = None,
             return Response("not found", status_code=404)
         if request.method not in ("GET", "HEAD"):
             return Response("method not allowed", status_code=405)
-        served = serve_static(request.url.path, DIST_ROOT, DIST_INDEX)
+        plugin_served = serve_plugins(
+            request.method, request.url.path, request.url.query)
+        if plugin_served is not None:
+            status, headers, body = plugin_served
+            return Response(body, status_code=status, headers=headers)
+        served = serve_static(request.url.path, resolve_dist_root(), DIST_INDEX)
         if served is None:
             return Response("not found", status_code=404)
         status, headers, body = served

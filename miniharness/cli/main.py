@@ -383,7 +383,10 @@ def _web_main(parsed: dict[str, Any]) -> None:
     from ..settings.forms import install_settings_forms
     from ..settings_controller import install_settings_controller
     from ..web.deployment import WebDeploymentConfig
-    from ..web.launcher import assemble_web_api, run_web
+    from ..web.launcher import assemble_web_api, ensure_web_profile_services, run_web
+    from ..web.official_web_defaults import apply_official_web_defaults
+
+    apply_official_web_defaults()
 
     deployment = WebDeploymentConfig.from_env().with_cli_overrides(
         public_url=parsed.get("public_url"),
@@ -413,6 +416,7 @@ def _web_main(parsed: dict[str, Any]) -> None:
     roster = default_roster()
     ctx, _activations = boot(include_path, patches=patches,
                              env={"adapter": adapter, "roster": roster})
+    ensure_web_profile_services(ctx, home=home)
 
     editor = install_config_editor(ctx, profile_dir=profile_dir,
                                    patch_path=profile.patch_path, home=home)

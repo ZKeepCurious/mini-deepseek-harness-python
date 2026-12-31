@@ -4,7 +4,8 @@
   * 只服务 dist 目录内的文件；`..` 上跳把候选路径推出根外 → 403（fail-closed）。
   * 未命中文件（含目录路径）→ 回退 `index.html` 200（SPA 客户端路由）；
     `/` 与空路径直接取 index。index 响应经 index taps 加工（上游注入 boot-manifest
-    的 script；mini 无 bundle 清单 → identity，标注简化）。
+    的 script；启用 `MINIHARNESS_OFFICIAL_DSH_BOOT` + manifest 时写入
+    `__DSH_BOOT__` / `__DSH_BOOT_READY__`，见 `web/dsh_boot.py`）。
   * MIME 按扩展名：.html→text/html; charset=utf-8、.js→text/javascript; charset=utf-8、
     .css→text/css; charset=utf-8、.svg→image/svg+xml、.json/.map→application/json、
     .webmanifest→application/manifest+json；未知扩展 → application/octet-stream。
@@ -23,9 +24,15 @@ __all__ = ["serve_static", "DIST_ROOT", "DIST_INDEX"]
 #: 前端静态根：默认 web/static/（随包分发的教学 vanilla SPA，无构建产物）。
 #: 经 `MINIHARNESS_WEBUI_DIST` 可指向产品化前端构建产物目录（如 webui/dist/），
 #: 契约不变（serve_static 已是按 dist_root 参数化的纯函数）。
-DIST_ROOT = (os.environ.get("MINIHARNESS_WEBUI_DIST")
-             or os.path.join(os.path.dirname(__file__), "static"))
+_DEFAULT_DIST_ROOT = os.path.join(os.path.dirname(__file__), "static")
 DIST_INDEX = "index.html"
+# 测试与文档默认根（未设 env 时与 `resolve_dist_root()` 一致）。
+DIST_ROOT = _DEFAULT_DIST_ROOT
+
+
+def resolve_dist_root() -> str:
+    """当前静态 dist 根（读取 `MINIHARNESS_WEBUI_DIST`，可在进程启动后变更）。"""
+    return os.environ.get("MINIHARNESS_WEBUI_DIST") or _DEFAULT_DIST_ROOT
 
 #: frontend-static 的 MIME 表（index.ts 同款；'.html'/'.js' 带 charset）
 _MIME_TYPES = {
@@ -51,6 +58,9 @@ def _serve_index(dist_root: str, dist_index: str):
         return None
     with open(index_path, "rb") as handle:
         body = handle.read()
+    from .dsh_boot import transform_index_html
+
+    body = transform_index_html(body)
     return (200, {"content-type": _mime_for(index_path)}, body)
 
 

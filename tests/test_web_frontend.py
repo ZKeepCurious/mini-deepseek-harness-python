@@ -17,6 +17,20 @@ def _index():
 
 
 class ServeStaticTest(unittest.TestCase):
+    def setUp(self):
+        self._env = os.environ.copy()
+        os.environ["MINIHARNESS_OFFICIAL_DSH_BOOT"] = "0"
+        import miniharness.web.dsh_boot as dsh_boot
+
+        dsh_boot._CACHED_BOOT = False
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+        import miniharness.web.dsh_boot as dsh_boot
+
+        dsh_boot._CACHED_BOOT = False
+
     def test_root_serves_index(self):
         status, headers, body = serve_static("/", ROOT, DIST_INDEX)
         self.assertEqual(status, 200)

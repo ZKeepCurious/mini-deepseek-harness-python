@@ -12,11 +12,30 @@ from .server import create_app
 __all__ = [
     "assemble_web_api",
     "build_app",
+    "ensure_web_profile_services",
     "resolve_web_bind",
     "run_web",
     "uvicorn_options",
     "validate_listen_host",
 ]
+
+
+def ensure_web_profile_services(ctx: Any, *, home: str | None = None) -> None:
+    """Cordis 组合条目被禁用或缺失时，补齐官方 Web GUI 工作区域服务（幂等）。
+
+    用户 `cordis.yml` 若误将 `workspaces` / `workspace-controller` 标为
+    `disabled: true`，`session/create` + `workspaceId` 与 `workspace/*` Remote
+    会不可用；launcher 在装配 WebApi 前强制续装这两项。
+    """
+    from ..core.home_paths import resolve_dsh_home
+    from ..workspace import install_workspaces
+    from ..workspace_controller import install_workspace_controller
+
+    resolved_home = home if home is not None else resolve_dsh_home()
+    if ctx.get("workspaces") is None:
+        install_workspaces(ctx, root=resolved_home)
+    if ctx.get("workspaceController") is None:
+        install_workspace_controller(ctx)
 
 
 def uvicorn_options() -> dict[str, Any]:
